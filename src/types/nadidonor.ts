@@ -1,6 +1,46 @@
 export type ThemeMode = 'glass' | 'neon' | 'neumorph';
 export type CardSkin = 'sync' | 'crimson' | 'obsidian' | 'platinum';
-export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd';
+export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'akun' | 'admin';
+
+export type AuthProvider = 'google' | 'cloudflare' | 'email';
+export type UserRole = 'user' | 'admin';
+export type UserStatus = 'active' | 'suspended';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl: string;
+  role: UserRole;
+  status: UserStatus;
+  provider: AuthProvider;
+  bloodType?: BloodType;
+  phone?: string;
+  city?: string;
+  linkedDonorId?: string;
+  turnstileVerified?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt: string;
+}
+
+export interface AuthConfig {
+  googleConfigured: boolean;
+  cloudflareOAuthConfigured: boolean;
+  turnstileSiteKey: string;
+  turnstileEnforced: boolean;
+  hasAdmin: boolean;
+  adminPasscodeEnvConfigured: boolean;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  actorName: string;
+  action: string;
+  detail: string;
+}
 
 export type BloodType = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
 export type AboGroup = 'A' | 'B' | 'AB' | 'O';

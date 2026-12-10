@@ -1,5 +1,5 @@
 import React from 'react';
-import type { TabId, ThemeMode } from '../types/nadidonor';
+import type { AuthUser, TabId, ThemeMode } from '../types/nadidonor';
 
 interface HeaderNavProps {
   activeTab: TabId;
@@ -7,6 +7,8 @@ interface HeaderNavProps {
   appTheme: ThemeMode;
   onSetTheme: (theme: ThemeMode) => void;
   openRequestCount: number;
+  currentUser: AuthUser | null;
+  onOpenAuthModal: (mode?: 'login' | 'register') => void;
 }
 
 const DESKTOP_TABS: { id: TabId; label: string }[] = [
@@ -29,17 +31,28 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   appTheme,
   onSetTheme,
   openRequestCount,
+  currentUser,
+  onOpenAuthModal,
 }) => {
+  const userInitials = currentUser
+    ? currentUser.name
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase())
+        .join('')
+    : '';
+
   return (
     <>
       {/* Adaptive Top Header */}
       <header className="sticky top-0 z-40 surface-card border-x-0 border-t-0">
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-14 desk:h-16 flex items-center justify-between gap-2">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 desk:h-16 flex items-center justify-between gap-2">
           {/* Brand Wordmark */}
           <button
             type="button"
             onClick={() => onSwitchTab('bursa')}
-            className="flex items-center gap-2.5 text-left shrink-0 focus:outline-none"
+            className="flex items-center gap-2 text-left shrink-0 focus:outline-none"
           >
             <span className="w-8 h-8 desk:w-9 desk:h-9 rounded-xl btn-cta min-h-0 flex items-center justify-center">
               <svg className="w-4 h-4 desk:w-5 desk:h-5" viewBox="0 0 24 24" fill="currentColor">
@@ -68,7 +81,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => onSwitchTab(tab.id)}
-                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="px-3 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   style={
                     active
                       ? {
@@ -97,8 +110,8 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             })}
           </nav>
 
-          {/* Right Controls: 3-Mode Theme Pill Switcher + Mobile Emergency Pill */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Right Controls: 3-Mode Theme Switcher + Admin + User Account */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <div
               className="surface-inset p-1 rounded-xl flex items-center gap-0.5 sm:gap-1"
               role="group"
@@ -111,7 +124,9 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => onSetTheme(opt.id)}
-                    className="px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1 whitespace-nowrap shrink-0"
+                    title={`Tema ${opt.label}`}
+                    aria-label={`Tema ${opt.label}`}
+                    className="px-2 py-1.5 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1 whitespace-nowrap shrink-0"
                     style={
                       active
                         ? {
@@ -127,22 +142,76 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                     }
                   >
                     <span className={`w-2 h-2 rounded-full ${opt.dotClass}`} />
-                    <span>{opt.label}</span>
+                    <span className="hidden sm:inline">{opt.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Mobile Quick Emergency Request Pill */}
-            <button
-              type="button"
-              onClick={() => onSwitchTab('request')}
-              className="desk:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold pill-crit flex items-center gap-1 shrink-0 whitespace-nowrap"
-              title="Buat Request Darah Darurat"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-current animate-ping" />
-              <span>+Darurat</span>
-            </button>
+            {/* Admin Panel Shortcut (RBAC Role === admin) */}
+            {currentUser?.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => onSwitchTab('admin')}
+                className="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold transition whitespace-nowrap shrink-0 flex items-center gap-1"
+                style={
+                  activeTab === 'admin'
+                    ? { background: 'var(--accent)', color: '#ffffff', boxShadow: 'var(--shadow-cta)' }
+                    : { background: 'var(--crit-bg)', color: 'var(--crit-text)' }
+                }
+                title="Buka Admin Panel"
+              >
+                <span>Admin</span>
+              </button>
+            )}
+
+            {/* User Account Control (Single-Line) */}
+            {currentUser ? (
+              <button
+                type="button"
+                onClick={() => onSwitchTab('akun')}
+                className="px-2 py-1 rounded-xl text-[11px] font-extrabold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+                style={
+                  activeTab === 'akun'
+                    ? {
+                        background: 'var(--accent)',
+                        color: '#ffffff',
+                        boxShadow: 'var(--shadow-cta)',
+                      }
+                    : {
+                        background: 'var(--surface-strong)',
+                        color: 'var(--text-primary)',
+                        border: '1px solid var(--border-control)',
+                      }
+                }
+                title="Panel Akun & Profil"
+              >
+                <span
+                  className="w-6 h-6 rounded-lg overflow-hidden flex items-center justify-center text-[10px] font-extrabold shrink-0"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  {currentUser.avatarUrl ? (
+                    <img
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    userInitials
+                  )}
+                </span>
+                <span className="hidden sm:inline max-w-[92px] truncate">{currentUser.name}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenAuthModal('login')}
+                className="btn-cta min-h-0 px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap shrink-0"
+              >
+                Masuk / Daftar
+              </button>
+            )}
           </div>
         </div>
       </header>

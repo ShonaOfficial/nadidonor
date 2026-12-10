@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AdminPanelView } from './components/AdminPanelView';
+import { AuthModal } from './components/AuthModal';
 import { BursaView } from './components/BursaView';
 import { DaftarView } from './components/DaftarView';
 import { HeaderNav } from './components/HeaderNav';
@@ -12,6 +14,7 @@ import {
 } from './components/Modals';
 import { RequestView } from './components/RequestView';
 import { ToastStack } from './components/ToastStack';
+import { UserPanelView } from './components/UserPanelView';
 import { UtdView } from './components/UtdView';
 import {
   DEFAULT_DONORS,
@@ -21,6 +24,8 @@ import {
   UTD_LIST,
 } from './data/constants';
 import type {
+  AuthConfig,
+  AuthUser,
   BloodRequest,
   BloodStockItem,
   BloodType,
@@ -34,15 +39,14 @@ import type {
 } from './types/nadidonor';
 import { formatDateID } from './utils/medical';
 
-function readStoredJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
+const DEFAULT_AUTH_CONFIG: AuthConfig = {
+  googleConfigured: false,
+  cloudflareOAuthConfigured: false,
+  turnstileSiteKey: import.meta.env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '',
+  turnstileEnforced: false,
+  hasAdmin: false,
+  adminPasscodeEnvConfigured: false,
+};
 
 export default function App() {
   const [appTheme, setAppTheme] = useState<ThemeMode>(() => {
@@ -51,18 +55,10 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState<TabId>('bursa');
-  const [donors, setDonors] = useState<Donor[]>(() =>
-    readStoredJson<Donor[]>(STORAGE_KEYS.DONORS, DEFAULT_DONORS)
-  );
-  const [requests, setRequests] = useState<BloodRequest[]>(() =>
-    readStoredJson<BloodRequest[]>(STORAGE_KEYS.REQUESTS, DEFAULT_REQUESTS)
-  );
-  const [bookings, setBookings] = useState<BookingTicket[]>(() =>
-    readStoredJson<BookingTicket[]>(STORAGE_KEYS.BOOKINGS, [])
-  );
-  const [stockData, setStockData] = useState<BloodStockItem[]>(() =>
-    readStoredJson<BloodStockItem[]>(STORAGE_KEYS.STOCK, DEFAULT_STOCK_DATA)
-  );
+  const [donors, setDonors] = useState<Donor[]>(DEFAULT_DONORS);
+  const [requests, setRequests] = useState<BloodRequest[]>(DEFAULT_REQUESTS);
+  const [bookings, setBookings] = useState<BookingTicket[]>([]);
+  const [stockData, setStockData] = useState<BloodStockItem[]>(DEFAULT_STOCK_DATA);
   const [selectedDonorId, setSelectedDonorId] = useState<string>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SELECTED_DONOR);
     return saved || DEFAULT_DONORS[0].id;
@@ -71,6 +67,12 @@ export default function App() {
     const saved = localStorage.getItem(STORAGE_KEYS.CARD_SKIN) as CardSkin | null;
     return saved || 'sync';
   });
+
+  // Auth state (server-backed HttpOnly cookie session)
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authConfig, setAuthConfig] = useState<AuthConfig>(DEFAULT_AUTH_CONFIG);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
 
   // Bursa filters
   const [filterBloodType, setFilterBloodType] = useState<BloodType | 'ALL'>('ALL');
@@ -86,6 +88,72 @@ export default function App() {
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const showToast = useCallback((title: string, message: string, isError = false) => {
+    const id = `tst-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, title, message, isError }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const refreshAuthConfig = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/auth/config', { credentials: 'include' });
+      if (resp.ok) {
+        const cfg = (await resp.json()) as AuthConfig;
+        setAuthConfig(cfg);
+      }
+    } catch {
+      // keep defaults
+    }
+  }, []);
+
+  const refreshPlatformData = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/data', { credentials: 'include' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        donors?: Donor[];
+        requests?: BloodRequest[];
+        bookings?: BookingTicket[];
+        stockData?: BloodStockItem[];
+      };
+      if (Array.isArray(data.donors) && data.donors.length > 0) {
+        setDonors(data.donors);
+        setSelectedDonorId((prev) =>
+          data.donors!.some((d) => d.id === prev) ? prev : data.donors![0].id
+        );
+      }
+      if (Array.isArray(data.requests)) setRequests(data.requests);
+      if (Array.isArray(data.bookings)) setBookings(data.bookings);
+      if (Array.isArray(data.stockData) && data.stockData.length > 0) setStockData(data.stockData);
+    } catch {
+      // keep fallback state
+    }
+  }, []);
+
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/auth/status', { credentials: 'include' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { authenticated?: boolean; user?: AuthUser | null };
+      setCurrentUser(data.authenticated && data.user ? data.user : null);
+    } catch {
+      setCurrentUser(null);
+    }
+  }, []);
+
+  // Initial server bootstrap
+  useEffect(() => {
+    void refreshAuthConfig();
+    void refreshAuthStatus();
+    void refreshPlatformData();
+  }, [refreshAuthConfig, refreshAuthStatus, refreshPlatformData]);
 
   // Sync theme attribute on <html> with smooth synchronized color transition
   useEffect(() => {
@@ -108,23 +176,7 @@ export default function App() {
     };
   }, [appTheme]);
 
-  // Persist domain state
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.DONORS, JSON.stringify(donors));
-  }, [donors]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify(requests));
-  }, [requests]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.BOOKINGS, JSON.stringify(bookings));
-  }, [bookings]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.STOCK, JSON.stringify(stockData));
-  }, [stockData]);
-
+  // Persist UI-only preferences
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.SELECTED_DONOR, selectedDonorId);
   }, [selectedDonorId]);
@@ -132,18 +184,6 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.CARD_SKIN, cardSkin);
   }, [cardSkin]);
-
-  const showToast = useCallback((title: string, message: string, isError = false) => {
-    const id = `tst-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev, { id, title, message, isError }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3800);
-  }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
 
   const copyText = useCallback(
     (text: string, successTitle: string) => {
@@ -176,168 +216,233 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  }, []);
+
   // Handlers: Bursa & Stock
-  const handleUpdateStock = (bloodType: BloodType, delta: number) => {
-    setStockData((prev) =>
-      prev.map((item) =>
-        item.type === bloodType ? { ...item, bags: Math.max(0, item.bags + delta) } : item
-      )
-    );
+  const handleUpdateStock = async (bloodType: BloodType, delta: number) => {
+    if (currentUser?.role !== 'admin') {
+      showToast(
+        'Khusus Administrator',
+        'Masuk sebagai Admin untuk mengubah stok darah UTD secara persisten.',
+        true
+      );
+      return;
+    }
+
+    try {
+      const resp = await fetch('/api/admin/stock', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ bloodType, delta }),
+      });
+      const data = (await resp.json()) as { stockData?: BloodStockItem[]; error?: string };
+      if (!resp.ok || !data.stockData) {
+        showToast('Gagal Update Stok', data.error || 'Tidak dapat memperbarui stok.', true);
+        return;
+      }
+      setStockData(data.stockData);
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal menghubungi server stok.', true);
+    }
   };
 
-  const handleCreateRequest = (
+  const handleCreateRequest = async (
     payload: Omit<BloodRequest, 'id' | 'bagsFulfilled' | 'timeLabel' | 'pledges'>
   ) => {
-    const newReq: BloodRequest = {
-      ...payload,
-      id: `REQ-${Math.floor(100 + Math.random() * 899)}`,
-      bagsFulfilled: 0,
-      timeLabel: 'Baru saja',
-      pledges: [],
-    };
-    setRequests((prev) => [newReq, ...prev]);
-    setHighlightedRequestId(newReq.id);
-    setFilterBloodType('ALL');
-    setFilterUrgency('ALL');
-    showToast(
-      'Permintaan Dipublikasikan',
-      `Kebutuhan ${newReq.bagsNeeded} kantong ${newReq.bloodType} untuk ${newReq.patientName} kini tayang.`
-    );
-    switchTab('bursa');
+    try {
+      const resp = await fetch('/api/requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json()) as { request?: BloodRequest; error?: string };
+      if (!resp.ok || !data.request) {
+        showToast('Gagal Membuat Request', data.error || 'Periksa kelengkapan formulir.', true);
+        return;
+      }
+      const newReq = data.request;
+      setRequests((prev) => [newReq, ...prev]);
+      setHighlightedRequestId(newReq.id);
+      setFilterBloodType('ALL');
+      setFilterUrgency('ALL');
+      showToast(
+        'Permintaan Dipublikasikan',
+        `Kebutuhan ${newReq.bagsNeeded} kantong ${newReq.bloodType} untuk ${newReq.patientName} kini tayang.`
+      );
+      switchTab('bursa');
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal mengirim permintaan ke server.', true);
+    }
   };
 
-  const handleDeleteRequest = (reqId: string) => {
-    setRequests((prev) => prev.filter((r) => r.id !== reqId));
-    showToast('Permintaan Dihapus', 'Permintaan darah telah dihapus dari Bursa Darah.');
+  const handleDeleteRequest = async (reqId: string) => {
+    if (currentUser?.role !== 'admin') {
+      showToast('Akses Admin Diperlukan', 'Hanya Administrator yang dapat menghapus permintaan Bursa.', true);
+      return;
+    }
+    try {
+      const resp = await fetch(`/api/requests/${encodeURIComponent(reqId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        const err = (await resp.json().catch(() => ({}))) as { error?: string };
+        showToast('Gagal Menghapus', err.error || 'Permintaan tidak dapat dihapus.', true);
+        return;
+      }
+      setRequests((prev) => prev.filter((r) => r.id !== reqId));
+      showToast('Permintaan Dihapus', 'Permintaan darah telah dihapus dari Bursa Darah.');
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal menghubungi server.', true);
+    }
   };
 
-  const applyDonorPledgeToRequest = (
+  const applyDonorPledgeToRequest = async (
     reqId: string,
     donorName: string,
     donorBlood: BloodType,
     donorPhone: string
   ) => {
-    const targetReq = requests.find((r) => r.id === reqId);
-    if (!targetReq || targetReq.bagsFulfilled >= targetReq.bagsNeeded) return;
-
-    const todayStr = new Date().toISOString().split('T')[0];
-
-    setRequests((prev) =>
-      prev.map((r) => {
-        if (r.id !== reqId || r.bagsFulfilled >= r.bagsNeeded) return r;
-        const nextPledge = {
-          id: `PLG-${Date.now()}`,
-          donorName,
-          donorBlood,
-          donorPhone,
-          createdAt: 'Baru saja',
-        };
-        return {
-          ...r,
-          bagsFulfilled: r.bagsFulfilled + 1,
-          pledges: [nextPledge, ...(r.pledges || [])],
-        };
-      })
-    );
-
-    // Update registered donor history if matched by name
-    setDonors((prev) =>
-      prev.map((d) => {
-        if (d.name.toLowerCase() !== donorName.toLowerCase()) return d;
-        const nextRecord = {
-          id: `DON-${Date.now()}`,
-          date: todayStr,
-          location: targetReq.hospital,
-          component: targetReq.component,
-          bags: 1,
-          note: `Bantu pasien ${targetReq.patientName}`,
-        };
-        return {
-          ...d,
-          donationCount: (d.donationCount || 0) + 1,
-          lastDonorDate: todayStr,
-          donations: [nextRecord, ...(d.donations || [])],
-        };
-      })
-    );
-
-    showToast(
-      'Konfirmasi Berhasil',
-      `Terima kasih ${donorName} (${donorBlood}). Progres kantong ${targetReq.patientName} bertambah +1.`
-    );
+    try {
+      const resp = await fetch(`/api/requests/${encodeURIComponent(reqId)}/pledge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ donorName, donorBlood, donorPhone }),
+      });
+      const data = (await resp.json()) as { request?: BloodRequest; error?: string };
+      if (!resp.ok || !data.request) {
+        showToast('Konfirmasi Gagal', data.error || 'Tidak dapat mencatat kesediaan donor.', true);
+        return;
+      }
+      await refreshPlatformData();
+      showToast(
+        'Konfirmasi Berhasil',
+        `Terima kasih ${donorName} (${donorBlood}). Progres kantong ${data.request.patientName} bertambah +1.`
+      );
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal menyimpan kesediaan donor.', true);
+    }
   };
 
   // Handlers: Donors
-  const handleRegisterDonor = (payload: Omit<Donor, 'id' | 'registeredAt' | 'donations'>) => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const newDonor: Donor = {
-      ...payload,
-      id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-      registeredAt: todayStr,
-      donations: payload.lastDonorDate
-        ? [
-            {
-              id: `DON-${Date.now()}`,
-              date: payload.lastDonorDate,
-              location: payload.city,
-              component: 'Whole Blood',
-              bags: 1,
-              note: 'Riwayat donasi sebelum registrasi digital',
-            },
-          ]
-        : [],
-    };
-
-    setDonors((prev) => [newDonor, ...prev]);
-    setSelectedDonorId(newDonor.id);
-    showToast('Kartu Digital Diterbitkan', `Selamat bergabung ${newDonor.name}! ID: ${newDonor.id}`);
-    switchTab('kartu');
-  };
-
-  const handleSaveEditedDonor = (updated: Donor) => {
-    setDonors((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-    setEditingDonor(null);
-    showToast('Profil Diperbarui', `Data pendonor ${updated.name} berhasil disimpan.`);
-  };
-
-  const handleDeleteDonor = (donorId: string) => {
-    if (donors.length <= 1) return;
-    setDonors((prev) => {
-      const next = prev.filter((d) => d.id !== donorId);
-      if (selectedDonorId === donorId && next[0]) {
-        setSelectedDonorId(next[0].id);
+  const handleRegisterDonor = async (payload: Omit<Donor, 'id' | 'registeredAt' | 'donations'>) => {
+    try {
+      const resp = await fetch('/api/donors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json()) as { donor?: Donor; error?: string };
+      if (!resp.ok || !data.donor) {
+        showToast('Gagal Mendaftar', data.error || 'Periksa kembali data pendonor.', true);
+        return;
       }
-      return next;
-    });
-    showToast('Pendonor Dihapus', 'Profil pendonor dihapus dari direktori lokal.');
+      const newDonor = data.donor;
+      await refreshPlatformData();
+      await refreshAuthStatus();
+      setSelectedDonorId(newDonor.id);
+      showToast('Kartu Digital Diterbitkan', `Selamat bergabung ${newDonor.name}! ID: ${newDonor.id}`);
+      switchTab('kartu');
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal mendaftarkan pendonor.', true);
+    }
   };
 
-  const handleRecordDonationToday = (donorId: string, location = 'UTD PMI', note = 'Donor sukarela') => {
+  const handleSaveEditedDonor = async (updated: Donor) => {
+    if (!currentUser) {
+      showToast('Silakan Masuk', 'Masuk akun atau akses Admin untuk menyimpan perubahan data pendonor.', true);
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const resp = await fetch(`/api/donors/${encodeURIComponent(updated.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          name: updated.name,
+          weight: updated.weight,
+          phone: updated.phone,
+          city: updated.city,
+          lastDonorDate: updated.lastDonorDate,
+          bloodType: updated.bloodType,
+        }),
+      });
+      const data = (await resp.json()) as { donor?: Donor; error?: string };
+      if (!resp.ok || !data.donor) {
+        showToast('Gagal Memperbarui', data.error || 'Akses ditolak atau data tidak valid.', true);
+        return;
+      }
+      await refreshPlatformData();
+      setEditingDonor(null);
+      showToast('Profil Diperbarui', `Data pendonor ${data.donor.name} berhasil disimpan.`);
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal memperbarui pendonor.', true);
+    }
+  };
+
+  const handleDeleteDonor = async (donorId: string) => {
+    if (donors.length <= 1) return;
+    if (currentUser?.role !== 'admin') {
+      showToast('Khusus Administrator', 'Hanya Admin yang dapat menghapus pendonor dari direktori.', true);
+      return;
+    }
+    try {
+      const resp = await fetch(`/api/donors/${encodeURIComponent(donorId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        const err = (await resp.json().catch(() => ({}))) as { error?: string };
+        showToast('Gagal Menghapus', err.error || 'Pendonor tidak dapat dihapus.', true);
+        return;
+      }
+      await refreshPlatformData();
+      showToast('Pendonor Dihapus', 'Profil pendonor dihapus dari server.');
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal menghapus pendonor.', true);
+    }
+  };
+
+  const handleRecordDonationToday = async (
+    donorId: string,
+    location = 'UTD PMI',
+    note = 'Donor sukarela'
+  ) => {
+    if (!currentUser) {
+      showToast('Silakan Masuk', 'Masuk terlebih dahulu untuk mencatat donasi ke kartu digital.', true);
+      openAuthModal('login');
+      return;
+    }
     const todayStr = new Date().toISOString().split('T')[0];
-    setDonors((prev) =>
-      prev.map((d) => {
-        if (d.id !== donorId) return d;
-        const record = {
-          id: `DON-${Date.now()}`,
-          date: todayStr,
-          location,
-          component: 'Whole Blood' as const,
-          bags: 1,
-          note,
-        };
-        return {
-          ...d,
-          lastDonorDate: todayStr,
-          donationCount: (d.donationCount || 0) + 1,
-          donations: [record, ...(d.donations || [])],
-        };
-      })
-    );
-    showToast('Donasi Dicatat', `Kontribusi hari ini (${formatDateID(todayStr)}) ditambahkan ke kartu Anda.`);
+    try {
+      const resp = await fetch(`/api/donors/${encodeURIComponent(donorId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ recordDonationToday: true, location, note }),
+      });
+      const data = (await resp.json()) as { donor?: Donor; error?: string };
+      if (!resp.ok || !data.donor) {
+        showToast('Gagal Mencatat Donasi', data.error || 'Hanya pemilik kartu atau Admin yang diizinkan.', true);
+        return;
+      }
+      await refreshPlatformData();
+      showToast('Donasi Dicatat', `Kontribusi hari ini (${formatDateID(todayStr)}) ditambahkan ke kartu Anda.`);
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal mencatat donasi.', true);
+    }
   };
 
   // Handlers: Bookings & Backup
-  const handleCreateBooking = (
+  const handleCreateBooking = async (
     utdId: string,
     donorId: string,
     date: string,
@@ -348,29 +453,43 @@ export default function App() {
     const donor = donors.find((d) => d.id === donorId);
     if (!utd || !donor) return;
 
-    const ticket: BookingTicket = {
-      code: `BKG-${Math.floor(10000 + Math.random() * 89999)}`,
-      utdId: utd.id,
-      utdName: utd.name,
-      donorId: donor.id,
-      donorName: donor.name,
-      donorBlood: donor.bloodType,
-      date,
-      slot,
-      type,
-      status: 'Terjadwal',
-    };
-
-    setBookings((prev) => [ticket, ...prev]);
-    setBookingUtdId(null);
-    showToast('Booking Jadwal Berhasil', `Kode Booking ${ticket.code} telah diterbitkan.`);
+    try {
+      const resp = await fetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ utdId, donorId, date, slot, type }),
+      });
+      const data = (await resp.json()) as { ticket?: BookingTicket; error?: string };
+      if (!resp.ok || !data.ticket) {
+        showToast('Booking Gagal', data.error || 'Data booking tidak valid.', true);
+        return;
+      }
+      setBookings((prev) => [data.ticket!, ...prev]);
+      setBookingUtdId(null);
+      showToast('Booking Jadwal Berhasil', `Kode Booking ${data.ticket.code} telah diterbitkan.`);
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal membuat jadwal UTD.', true);
+    }
   };
 
-  const handleCancelBooking = (code: string) => {
-    setBookings((prev) =>
-      prev.map((b) => (b.code === code ? { ...b, status: 'Dibatalkan' } : b))
-    );
-    showToast('Booking Dibatalkan', `Tiket ${code} telah ditandai dibatalkan.`);
+  const handleCancelBooking = async (code: string) => {
+    try {
+      const resp = await fetch(`/api/bookings/${encodeURIComponent(code)}/cancel`, {
+        method: 'PATCH',
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        showToast('Gagal Membatalkan', 'Tiket booking tidak dapat dibatalkan.', true);
+        return;
+      }
+      setBookings((prev) =>
+        prev.map((b) => (b.code === code ? { ...b, status: 'Dibatalkan' } : b))
+      );
+      showToast('Booking Dibatalkan', `Tiket ${code} telah ditandai dibatalkan.`);
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal membatalkan booking.', true);
+    }
   };
 
   const handleExportBackup = () => {
@@ -402,20 +521,32 @@ export default function App() {
       if (Array.isArray(parsed.requests)) setRequests(parsed.requests);
       if (Array.isArray(parsed.bookings)) setBookings(parsed.bookings);
       if (Array.isArray(parsed.stockData)) setStockData(parsed.stockData);
-      showToast('Backup Dipulihkan', 'Data NadiDonor berhasil dimuat dari file JSON.');
+      showToast('Backup Dipulihkan', 'Pratinjau data NadiDonor dimuat dari file JSON.');
     } catch {
       showToast('File Tidak Valid', 'Pastikan file JSON adalah hasil ekspor NadiDonor yang sah.', true);
     }
   };
 
-  const handleResetDemoData = () => {
-    setDonors(DEFAULT_DONORS);
-    setRequests(DEFAULT_REQUESTS);
-    setBookings([]);
-    setStockData(DEFAULT_STOCK_DATA);
-    setSelectedDonorId(DEFAULT_DONORS[0].id);
-    setHighlightedRequestId('');
-    showToast('Data Direset', 'Seluruh data dikembalikan ke kondisi awal NadiDonor.');
+  const handleResetDemoData = async () => {
+    if (currentUser?.role !== 'admin') {
+      showToast('Khusus Administrator', 'Masuk sebagai Admin untuk mereset data server.', true);
+      return;
+    }
+    try {
+      const resp = await fetch('/api/admin/reset-demo', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        showToast('Gagal Reset', 'Operasi reset ditolak.', true);
+        return;
+      }
+      await refreshPlatformData();
+      setHighlightedRequestId('');
+      showToast('Data Direset', 'Seluruh data dikembalikan ke kondisi awal NadiDonor.');
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal mereset data demo.', true);
+    }
   };
 
   const openRequestCount = useMemo(
@@ -443,6 +574,8 @@ export default function App() {
         appTheme={appTheme}
         onSetTheme={setAppTheme}
         openRequestCount={openRequestCount}
+        currentUser={currentUser}
+        onOpenAuthModal={openAuthModal}
       />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6">
@@ -509,15 +642,67 @@ export default function App() {
             onResetDemoData={handleResetDemoData}
           />
         )}
+
+        {activeTab === 'akun' && (
+          <UserPanelView
+            user={currentUser}
+            authConfig={authConfig}
+            donors={donors}
+            bookings={bookings}
+            onOpenAuthModal={openAuthModal}
+            onUserUpdated={(updated) => {
+              setCurrentUser(updated);
+              void refreshAuthConfig();
+            }}
+            onLoggedOut={() => {
+              setCurrentUser(null);
+              switchTab('bursa');
+            }}
+            onSwitchTab={switchTab}
+            onSelectDonorCard={(id) => {
+              setSelectedDonorId(id);
+              switchTab('kartu');
+            }}
+            onShowToast={showToast}
+          />
+        )}
+
+        {activeTab === 'admin' && (
+          <AdminPanelView
+            currentUser={currentUser}
+            authConfig={authConfig}
+            requests={requests}
+            stockData={stockData}
+            onSwitchTab={switchTab}
+            onCopyText={copyText}
+            onRefreshPlatformData={refreshPlatformData}
+            onShowToast={showToast}
+          />
+        )}
       </main>
 
       {/* Modals */}
+      <AuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        authConfig={authConfig}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(user, msg) => {
+          setCurrentUser(user);
+          void refreshAuthConfig();
+          void refreshPlatformData();
+          if (msg) showToast('Autentikasi Berhasil', msg);
+          switchTab('akun');
+        }}
+        onShowToast={showToast}
+      />
+
       <HelpDonorModal
         request={activeHelpRequest}
         donors={donors}
         onClose={() => setHelpRequestId(null)}
         onConfirm={(reqId, name, blood, phone) => {
-          applyDonorPledgeToRequest(reqId, name, blood, phone);
+          void applyDonorPledgeToRequest(reqId, name, blood, phone);
           setHelpRequestId(null);
         }}
       />
@@ -534,7 +719,7 @@ export default function App() {
         donors={donors}
         onClose={() => setMatchRequestId(null)}
         onQuickPledge={(reqId, donor) => {
-          applyDonorPledgeToRequest(reqId, donor.name, donor.bloodType, donor.phone);
+          void applyDonorPledgeToRequest(reqId, donor.name, donor.bloodType, donor.phone);
           setMatchRequestId(null);
         }}
         onCopyText={copyText}
