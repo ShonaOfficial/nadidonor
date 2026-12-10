@@ -1,0 +1,2511 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="glass">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>NadiDonor - Platform Donor Darah & Kartu Digital Responsif</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+          },
+          screens: {
+            'desk': '960px',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* =========================================================================
+       DESIGN TOKENS: GLASSMORPHISM, DARK NEON, NEUMORPHISM
+       ========================================================================= */
+    :root,
+    :root[data-theme="glass"] {
+      --bg-canvas: #f3f6fb;
+      --bg-mesh: radial-gradient(circle at 10% 10%, rgba(225, 29, 72, 0.12), transparent 36%),
+                 radial-gradient(circle at 90% 14%, rgba(14, 165, 233, 0.12), transparent 40%),
+                 radial-gradient(circle at 50% 92%, rgba(244, 63, 94, 0.08), transparent 45%),
+                 linear-gradient(145deg, #f8fafc 0%, #eef2f9 100%);
+      --surface: rgba(255, 255, 255, 0.74);
+      --surface-strong: rgba(255, 255, 255, 0.90);
+      --surface-inset: rgba(241, 245, 249, 0.82);
+      --border-hairline: rgba(255, 255, 255, 0.88);
+      --border-control: rgba(148, 163, 184, 0.30);
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #e11d48;
+      --accent-hover: #be123c;
+      --accent-soft: rgba(225, 29, 72, 0.11);
+      --accent-alt: #0284c7;
+      --shadow-outset: 0 10px 28px -6px rgba(15, 23, 42, 0.08), inset 0 1px 0 0 rgba(255, 255, 255, 0.95);
+      --shadow-inset: inset 0 2px 5px rgba(15, 23, 42, 0.05);
+      --shadow-cta: 0 8px 20px -4px rgba(225, 29, 72, 0.36);
+      --blur-glass: blur(18px) saturate(160%);
+      --focus-ring: 0 0 0 3px rgba(225, 29, 72, 0.18);
+      --ok-bg: rgba(16, 185, 129, 0.14);
+      --ok-text: #047857;
+      --warn-bg: rgba(245, 158, 11, 0.16);
+      --warn-text: #b45309;
+      --crit-bg: rgba(225, 29, 72, 0.14);
+      --crit-text: #be123c;
+    }
+
+    :root[data-theme="neon"] {
+      --bg-canvas: #070913;
+      --bg-mesh: radial-gradient(circle at 14% 12%, rgba(255, 42, 109, 0.16), transparent 36%),
+                 radial-gradient(circle at 86% 18%, rgba(0, 240, 255, 0.13), transparent 40%),
+                 radial-gradient(circle at 50% 92%, rgba(255, 42, 109, 0.10), transparent 45%),
+                 #070913;
+      --surface: rgba(15, 20, 40, 0.86);
+      --surface-strong: rgba(20, 27, 52, 0.95);
+      --surface-inset: rgba(9, 12, 26, 0.92);
+      --border-hairline: rgba(0, 240, 255, 0.24);
+      --border-control: rgba(255, 42, 109, 0.34);
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #ff2a6d;
+      --accent-hover: #ff4782;
+      --accent-soft: rgba(255, 42, 109, 0.16);
+      --accent-alt: #00f0ff;
+      --shadow-outset: 0 12px 32px -4px rgba(0, 0, 0, 0.70), 0 0 18px -6px rgba(0, 240, 255, 0.18);
+      --shadow-inset: inset 0 2px 6px rgba(0, 0, 0, 0.70);
+      --shadow-cta: 0 0 22px rgba(255, 42, 109, 0.55), 0 4px 14px rgba(0, 0, 0, 0.55);
+      --blur-glass: blur(14px);
+      --focus-ring: 0 0 0 3px rgba(0, 240, 255, 0.30);
+      --ok-bg: rgba(16, 185, 129, 0.18);
+      --ok-text: #34d399;
+      --warn-bg: rgba(245, 158, 11, 0.18);
+      --warn-text: #fbbf24;
+      --crit-bg: rgba(255, 42, 109, 0.22);
+      --crit-text: #ff759f;
+    }
+
+    :root[data-theme="neumorph"] {
+      --bg-canvas: #e6ebf2;
+      --bg-mesh: #e6ebf2;
+      --surface: #e6ebf2;
+      --surface-strong: #ebeff6;
+      --surface-inset: #e0e5ed;
+      --border-hairline: rgba(255, 255, 255, 0.62);
+      --border-control: rgba(163, 177, 198, 0.24);
+      --text-primary: #1e293b;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #d91c48;
+      --accent-hover: #b8153b;
+      --accent-soft: rgba(217, 28, 72, 0.10);
+      --accent-alt: #0284c7;
+      --shadow-outset: 8px 8px 18px #c4cbd4, -8px -8px 18px #ffffff;
+      --shadow-inset: inset 5px 5px 10px #c4cbd4, inset -5px -5px 10px #ffffff;
+      --shadow-cta: 5px 5px 12px #c2c8d1, -5px -5px 12px #ffffff;
+      --blur-glass: none;
+      --focus-ring: 0 0 0 3px rgba(217, 28, 72, 0.20);
+      --ok-bg: rgba(16, 185, 129, 0.14);
+      --ok-text: #047857;
+      --warn-bg: rgba(245, 158, 11, 0.16);
+      --warn-text: #b45309;
+      --crit-bg: rgba(217, 28, 72, 0.14);
+      --crit-text: #be123c;
+    }
+
+    /* =========================================================================
+       BASE & FLUID RESPONSIVE UTILITIES
+       ========================================================================= */
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      max-width: 100%;
+      overflow-x: hidden;
+    }
+
+    body {
+      background-color: var(--bg-canvas);
+      background-image: var(--bg-mesh);
+      background-attachment: fixed;
+      color: var(--text-primary);
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    }
+
+    @media (min-width: 960px) {
+      body {
+        padding-bottom: 24px;
+      }
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .fluid-h1 {
+      font-size: clamp(1.2rem, 2.2vw, 1.55rem);
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+
+    .fluid-h2 {
+      font-size: clamp(1.02rem, 1.6vw, 1.2rem);
+      line-height: 1.3;
+    }
+
+    /* Semantic Surface Classes */
+    .surface-card {
+      background: var(--surface);
+      backdrop-filter: var(--blur-glass);
+      -webkit-backdrop-filter: var(--blur-glass);
+      border: 1px solid var(--border-hairline);
+      box-shadow: var(--shadow-outset);
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease;
+    }
+
+    .surface-inset {
+      background: var(--surface-inset);
+      border: 1px solid var(--border-control);
+      box-shadow: var(--shadow-inset);
+    }
+
+    .field-control {
+      background: var(--surface-inset);
+      color: var(--text-primary);
+      border: 1px solid var(--border-control);
+      box-shadow: var(--shadow-inset);
+      min-height: 44px;
+      transition: border-color 180ms ease, box-shadow 180ms ease;
+    }
+
+    .field-control::placeholder {
+      color: var(--text-muted);
+    }
+
+    .field-control:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: var(--shadow-inset), var(--focus-ring);
+    }
+
+    select.field-control option {
+      background-color: #ffffff;
+      color: #0f172a;
+    }
+    :root[data-theme="neon"] select.field-control option {
+      background-color: #0f1428;
+      color: #f1f5f9;
+    }
+
+    .btn-cta {
+      background: var(--accent);
+      color: #ffffff;
+      box-shadow: var(--shadow-cta);
+      min-height: 44px;
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, box-shadow 180ms ease;
+    }
+    .btn-cta:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+    }
+    .btn-cta:active {
+      transform: translateY(0);
+    }
+
+    .btn-tactile {
+      background: var(--surface-strong);
+      color: var(--text-primary);
+      border: 1px solid var(--border-control);
+      box-shadow: var(--shadow-outset);
+      min-height: 44px;
+      transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .btn-tactile:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    :root[data-theme="neumorph"] .btn-tactile:active {
+      box-shadow: var(--shadow-inset);
+    }
+
+    .pill-ok { background: var(--ok-bg); color: var(--ok-text); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn-text); }
+    .pill-crit { background: var(--crit-bg); color: var(--crit-text); }
+
+    /* Highlight ring for newly added request */
+    @keyframes pulseHighlight {
+      0% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55); }
+      70% { box-shadow: 0 0 0 12px rgba(225, 29, 72, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0); }
+    }
+    .newly-created-highlight {
+      border-color: var(--accent) !important;
+      animation: pulseHighlight 1.6s ease-out 2;
+    }
+
+    /* 3D Flip Digital ID Card */
+    .perspective-1200 { perspective: 1200px; }
+    .transform-style-3d {
+      transform-style: preserve-3d;
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .backface-hidden {
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+    .rotate-y-180 { transform: rotateY(180deg); }
+
+    /* Mobile Bottom Tab Bar */
+    .mobile-bottom-nav {
+      padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
+    }
+
+    /* Scrollbar hide for horizontal chips */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    @media print {
+      body * { visibility: hidden; }
+      #printable-card-area, #printable-card-area * { visibility: visible; }
+      #printable-card-area {
+        position: fixed;
+        left: 50%;
+        top: 18mm;
+        transform: translateX(-50%);
+        width: 85.6mm;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-rose-500 selection:text-white">
+
+  <!-- Toast Notification Stack -->
+  <div id="toast-stack" class="fixed top-16 desk:top-auto desk:bottom-5 right-3 left-3 desk:left-auto desk:right-5 z-50 flex flex-col gap-2 desk:max-w-sm pointer-events-none"></div>
+
+  <!-- =========================================================================
+       BOTTOM-SHEET / CENTERED MODAL: KONFIRMASI BANTU DONOR
+       ========================================================================= -->
+  <div id="help-modal" class="fixed inset-0 z-50 hidden items-end desk:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 desk:p-4">
+    <div class="surface-card rounded-t-3xl desk:rounded-3xl w-full desk:max-w-md p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
+      <div class="w-10 h-1 rounded-full bg-slate-400/40 mx-auto mb-3 desk:hidden"></div>
+      <div class="flex items-start justify-between gap-3 pb-3 border-b" style="border-color: var(--border-control);">
+        <div>
+          <h3 class="text-base sm:text-lg font-extrabold">Konfirmasi Kesediaan Donor</h3>
+          <p class="text-xs mt-0.5" style="color: var(--text-muted);" id="modal-patient-subtitle">Pasien: -</p>
+        </div>
+        <button type="button" onclick="closeHelpModal()" class="p-2 rounded-xl btn-tactile min-h-0" aria-label="Tutup">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="confirm-help-form" class="mt-4 space-y-3.5">
+        <input type="hidden" id="modal-request-id" />
+        <div class="surface-inset rounded-2xl p-3.5 text-xs space-y-1.5">
+          <div class="flex justify-between gap-2">
+            <span style="color: var(--text-muted);">Rumah Sakit / Unit</span>
+            <span class="font-bold text-right" id="modal-hospital">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span style="color: var(--text-muted);">Kebutuhan Darah</span>
+            <span class="font-extrabold tabular-nums" style="color: var(--accent);" id="modal-blood-detail">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span style="color: var(--text-muted);">Narahubung Keluarga</span>
+            <span class="font-semibold text-right" id="modal-contact">-</span>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Gunakan Profil Pendonor Terdaftar</label>
+          <select id="modal-donor-select" onchange="handleModalDonorSelect()" class="w-full rounded-xl px-3.5 py-2 text-sm field-control">
+            <option value="">-- Isi Nama Secara Manual --</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Nama Pendonor *</label>
+            <input type="text" id="modal-donor-name" required placeholder="Nama lengkap" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Gol. Darah Anda *</label>
+            <select id="modal-donor-blood" onchange="checkModalCompatibility()" required class="w-full rounded-xl px-3.5 py-2 text-sm font-bold field-control">
+              <option value="A+">A+</option>
+              <option value="A-">A-</option>
+              <option value="B+">B+</option>
+              <option value="B-">B-</option>
+              <option value="AB+">AB+</option>
+              <option value="AB-">AB-</option>
+              <option value="O+">O+</option>
+              <option value="O-">O-</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="modal-compat-alert" class="hidden rounded-xl p-3 text-xs pill-warn font-medium"></div>
+
+        <div>
+          <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">No. WhatsApp / Telepon *</label>
+          <input type="tel" id="modal-donor-phone" required placeholder="0812xxxxxxxx" class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button type="button" onclick="closeHelpModal()" class="px-4 py-2.5 rounded-xl text-xs font-bold btn-tactile">Batal</button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl text-xs font-extrabold btn-cta">Konfirmasi (+1 Kantong)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       BOTTOM-SHEET / CENTERED MODAL: BOOKING JADWAL DONOR UTD
+       ========================================================================= -->
+  <div id="booking-modal" class="fixed inset-0 z-50 hidden items-end desk:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 desk:p-4">
+    <div class="surface-card rounded-t-3xl desk:rounded-3xl w-full desk:max-w-md p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
+      <div class="w-10 h-1 rounded-full bg-slate-400/40 mx-auto mb-3 desk:hidden"></div>
+      <div class="flex items-start justify-between gap-3 pb-3 border-b" style="border-color: var(--border-control);">
+        <div>
+          <h3 class="text-base sm:text-lg font-extrabold">Booking Jadwal Donor Darah</h3>
+          <p class="text-xs mt-0.5" style="color: var(--text-muted);" id="booking-utd-subtitle">UTD PMI</p>
+        </div>
+        <button type="button" onclick="closeBookingModal()" class="p-2 rounded-xl btn-tactile min-h-0" aria-label="Tutup">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="booking-form" class="mt-4 space-y-3.5">
+        <input type="hidden" id="booking-utd-id" />
+        <div>
+          <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Pilih Pendonor *</label>
+          <select id="booking-donor-select" required class="w-full rounded-xl px-3.5 py-2 text-sm field-control"></select>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Tanggal Kunjungan *</label>
+            <input type="date" id="booking-date" required class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Sesi Waktu *</label>
+            <select id="booking-slot" required class="w-full rounded-xl px-3.5 py-2 text-sm field-control">
+              <option value="08:00 - 10:00 WIB">08:00 - 10:00 WIB</option>
+              <option value="10:00 - 12:00 WIB">10:00 - 12:00 WIB</option>
+              <option value="13:00 - 15:00 WIB">13:00 - 15:00 WIB</option>
+              <option value="15:00 - 17:00 WIB">15:00 - 17:00 WIB</option>
+              <option value="19:00 - 21:00 WIB">19:00 - 21:00 WIB</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Jenis Donasi</label>
+          <select id="booking-type" class="w-full rounded-xl px-3.5 py-2 text-sm field-control">
+            <option value="Donor Darah Sukarela (Whole Blood)">Donor Darah Sukarela (Whole Blood)</option>
+            <option value="Donor Pengganti Keluarga">Donor Pengganti Keluarga</option>
+            <option value="Donor Apheresis (Trombosit/Plasma)">Donor Apheresis (Trombosit/Plasma)</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button type="button" onclick="closeBookingModal()" class="px-4 py-2.5 rounded-xl text-xs font-bold btn-tactile">Batal</button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl text-xs font-extrabold btn-cta">Terbitkan Kode Booking</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       ADAPTIVE TOP HEADER (DESKTOP >=960px & COMPACT MOBILE <960px)
+       ========================================================================= -->
+  <header class="sticky top-0 z-40 surface-card border-x-0 border-t-0">
+    <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-14 desk:h-16 flex items-center justify-between gap-2">
+      <!-- Brand Wordmark -->
+      <button type="button" onclick="switchTab('bursa')" class="flex items-center gap-2.5 text-left shrink-0 focus:outline-none">
+        <span class="w-8 h-8 desk:w-9 desk:h-9 rounded-xl btn-cta min-h-0 flex items-center justify-center">
+          <svg class="w-4 h-4 desk:w-5 desk:h-5" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2.25c-.45 0-.87.22-1.13.59C9.18 5.24 5.25 11.12 5.25 15a6.75 6.75 0 0013.5 0c0-3.88-3.93-9.76-5.62-12.16a1.38 1.38 0 00-1.13-.59zm0 16.5a3.75 3.75 0 01-3.75-3.75.75.75 0 011.5 0 2.25 2.25 0 002.25 2.25.75.75 0 010 1.5z"/>
+          </svg>
+        </span>
+        <div>
+          <span class="text-base desk:text-lg font-extrabold tracking-tight leading-none block">
+            Nadi<span style="color: var(--accent);">Donor</span>
+          </span>
+          <span class="hidden sm:block text-[10px] font-semibold mt-0.5" style="color: var(--text-muted);">Jaringan Donor & Bank Darah</span>
+        </div>
+      </button>
+
+      <!-- Desktop Segmented Workspace Tabs (>= 960px) -->
+      <nav class="hidden desk:flex items-center gap-1 surface-inset p-1 rounded-2xl" aria-label="Navigasi Workspace">
+        <button type="button" data-tab="bursa" onclick="switchTab('bursa')" class="desk-tab-btn px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5">
+          <span>Bursa Darah</span>
+          <span id="desk-badge-count" class="px-1.5 py-0.5 text-[10px] font-extrabold rounded-full tabular-nums text-white" style="background: var(--accent);">0</span>
+        </button>
+        <button type="button" data-tab="daftar" onclick="switchTab('daftar')" class="desk-tab-btn px-3.5 py-2 rounded-xl text-xs font-extrabold transition">
+          Daftar Donor
+        </button>
+        <button type="button" data-tab="request" onclick="switchTab('request')" class="desk-tab-btn px-3.5 py-2 rounded-xl text-xs font-extrabold transition">
+          Request Darah
+        </button>
+        <button type="button" data-tab="kartu" onclick="switchTab('kartu')" class="desk-tab-btn px-3.5 py-2 rounded-xl text-xs font-extrabold transition">
+          Kartu Digital
+        </button>
+        <button type="button" data-tab="utd" onclick="switchTab('utd')" class="desk-tab-btn px-3.5 py-2 rounded-xl text-xs font-extrabold transition">
+          UTD & Cek Medis
+        </button>
+      </nav>
+
+      <!-- Right Controls: Theme Pill Switcher + Emergency Quick Badge -->
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <!-- 3-Mode Theme Pill Switcher -->
+        <div class="surface-inset p-1 rounded-xl flex items-center gap-0.5 sm:gap-1" role="group" aria-label="Pilih Tema Tampilan">
+          <button type="button" onclick="setAppTheme('glass')" data-theme-opt="glass" class="theme-pill-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-gradient-to-tr from-rose-500 to-sky-400"></span>
+            <span>Glass</span>
+          </button>
+          <button type="button" onclick="setAppTheme('neon')" data-theme-opt="neon" class="theme-pill-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-[#00f0ff] shadow-[0_0_6px_#00f0ff]"></span>
+            <span>Neon</span>
+          </button>
+          <button type="button" onclick="setAppTheme('neumorph')" data-theme-opt="neumorph" class="theme-pill-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-slate-300 border border-white"></span>
+            <span>Neumorph</span>
+          </button>
+        </div>
+
+        <!-- Mobile Quick Emergency Request Pill -->
+        <button type="button" onclick="switchTab('request')" class="desk:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold pill-crit flex items-center gap-1 shrink-0" title="Buat Request Darah Darurat">
+          <span class="w-1.5 h-1.5 rounded-full bg-current animate-ping"></span>
+          <span>+Darurat</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- =========================================================================
+       MOBILE FIXED BOTTOM APP TAB BAR (< 960px, SAFE-AREA AWARE, 44PX+ TARGETS)
+       ========================================================================= -->
+  <nav class="desk:hidden fixed bottom-0 inset-x-0 z-40 surface-card border-x-0 border-b-0 mobile-bottom-nav" aria-label="Navigasi Bawah Seluler">
+    <div class="grid grid-cols-5 gap-0.5 px-1.5 pt-1.5">
+      <button type="button" data-tab="bursa" onclick="switchTab('bursa')" class="mob-tab-btn min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold transition relative">
+        <span id="mob-badge-count" class="absolute top-1 right-3 px-1.5 py-0.2 text-[9px] font-extrabold rounded-full tabular-nums text-white" style="background: var(--accent);">0</span>
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+        <span>Bursa</span>
+      </button>
+
+      <button type="button" data-tab="daftar" onclick="switchTab('daftar')" class="mob-tab-btn min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"/></svg>
+        <span>Daftar</span>
+      </button>
+
+      <button type="button" data-tab="request" onclick="switchTab('request')" class="mob-tab-btn min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span>Request</span>
+      </button>
+
+      <button type="button" data-tab="kartu" onclick="switchTab('kartu')" class="mob-tab-btn min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2"/></svg>
+        <span>Kartu ID</span>
+      </button>
+
+      <button type="button" data-tab="utd" onclick="switchTab('utd')" class="mob-tab-btn min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+        <span>UTD & Cek</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- =========================================================================
+       MAIN FLUID WORKSPACE CONTAINER
+       ========================================================================= -->
+  <main class="flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6">
+
+    <!-- ===================================================================== -->
+    <!-- VIEW 1: BURSA DARAH & COMMAND STOCK BAR                               -->
+    <!-- ===================================================================== -->
+    <section id="view-bursa" class="workspace-view space-y-4 sm:space-y-5">
+      <!-- Command & Interactive Blood Stock Strip -->
+      <div class="surface-card rounded-3xl p-4 sm:p-5">
+        <div class="flex flex-col desk:flex-row desk:items-center justify-between gap-3 mb-3.5">
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="fluid-h1 font-extrabold">Monitor Stok & Bursa Kebutuhan Darah</h1>
+            </div>
+            <p class="text-xs sm:text-sm mt-0.5" style="color: var(--text-secondary);">Klik kartu golongan darah di bawah untuk memfilter permintaan pasien secara instan.</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="switchTab('request')" class="px-4 py-2.5 rounded-xl text-xs font-extrabold btn-cta">
+              + Request Darah
+            </button>
+            <button type="button" onclick="switchTab('daftar')" class="px-4 py-2.5 rounded-xl text-xs font-extrabold btn-tactile">
+              Daftar Pendonor
+            </button>
+          </div>
+        </div>
+
+        <!-- Interactive Blood Type Stock Strip (Swipeable on small mobile, 8-col on desktop) -->
+        <div id="stock-strip-grid" class="grid grid-cols-4 sm:grid-cols-8 gap-2 sm:gap-2.5">
+          <!-- Rendered by JS -->
+        </div>
+      </div>
+
+      <!-- Filter & Search Controls -->
+      <div class="surface-card rounded-3xl p-3.5 sm:p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <div class="relative flex-1">
+            <input type="text" id="bursa-search" oninput="renderBursaFeed()" placeholder="Cari rumah sakit, kota, diagnosis, atau nama pasien..." class="w-full rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm field-control" />
+            <svg class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style="color: var(--text-muted);" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="bursa-component" onchange="renderBursaFeed()" class="rounded-xl px-3 py-2 text-xs font-bold field-control flex-1 sm:w-44">
+              <option value="ALL">Semua Komponen</option>
+              <option value="PRC">PRC (Sel Darah Merah)</option>
+              <option value="WB">WB (Whole Blood)</option>
+              <option value="TC">TC (Trombosit)</option>
+              <option value="FFP">FFP (Plasma)</option>
+              <option value="Cryo">Cryoprecipitate</option>
+            </select>
+            <button type="button" id="clear-blood-filter-btn" onclick="clearBloodFilter()" class="hidden px-3 py-2 rounded-xl text-xs font-extrabold pill-crit shrink-0">
+              Reset Gol.
+            </button>
+          </div>
+        </div>
+
+        <!-- Scrollable Urgency Filter Chips -->
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Filter Tingkat Urgensi">
+          <button type="button" onclick="setUrgencyFilter('ALL')" data-urg="ALL" class="urg-chip-btn whitespace-nowrap px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition min-h-[36px]">
+            Semua Permintaan
+          </button>
+          <button type="button" onclick="setUrgencyFilter('cito')" data-urg="cito" class="urg-chip-btn whitespace-nowrap px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition min-h-[36px]">
+            Cito / Darurat (&lt;2 Jam)
+          </button>
+          <button type="button" onclick="setUrgencyFilter('mendesak')" data-urg="mendesak" class="urg-chip-btn whitespace-nowrap px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition min-h-[36px]">
+            Mendesak (&lt;12 Jam)
+          </button>
+          <button type="button" onclick="setUrgencyFilter('terjadwal')" data-urg="terjadwal" class="urg-chip-btn whitespace-nowrap px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition min-h-[36px]">
+            Terjadwal
+          </button>
+        </div>
+      </div>
+
+      <!-- Live Request Cards Feed -->
+      <div id="bursa-feed-grid" class="grid grid-cols-1 desk:grid-cols-2 gap-4 sm:gap-5">
+        <!-- Rendered by JS -->
+      </div>
+
+      <div id="bursa-empty-state" class="hidden surface-card rounded-3xl p-8 text-center">
+        <p class="text-sm sm:text-base font-extrabold">Tidak ada permintaan darah yang sesuai filter saat ini.</p>
+        <p class="text-xs mt-1" style="color: var(--text-muted);">Coba ubah filter golongan darah atau urgensi di atas.</p>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VIEW 2: PENDAFTARAN PENDONOR + STICKY LIVE DIGITAL CARD PREVIEW       -->
+    <!-- ===================================================================== -->
+    <section id="view-daftar" class="workspace-view hidden">
+      <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h1 class="fluid-h1 font-extrabold">Pendaftaran Pendonor Darah & Skrining Medis</h1>
+          <p class="text-xs sm:text-sm mt-0.5" style="color: var(--text-secondary);">Pratinjau kartu digital terhubung langsung dengan input formulir Anda.</p>
+        </div>
+        <div class="surface-inset px-3.5 py-2 rounded-xl text-xs font-bold tabular-nums w-fit">
+          Pendonor Terdaftar: <span style="color: var(--accent);" id="stat-donor-count">0</span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 desk:grid-cols-12 gap-5 items-start">
+        <!-- Form Column (7 cols on desktop) -->
+        <form id="donor-register-form" class="desk:col-span-7 surface-card rounded-3xl p-4 sm:p-6 space-y-4">
+          <h2 class="text-xs font-extrabold uppercase tracking-wider pb-2 border-b" style="color: var(--accent); border-color: var(--border-control);">1. Identitas & Biometrik</h2>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div class="sm:col-span-2">
+              <label for="reg-name" class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Nama Lengkap Sesuai KTP *</label>
+              <input type="text" id="reg-name" required placeholder="Contoh: dr. Hendra Wijaya" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+
+            <div>
+              <label for="reg-nik" class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">NIK (16 Digit Angka) *</label>
+              <input type="text" id="reg-nik" required maxlength="16" inputmode="numeric" placeholder="6108xxxxxxxxxxxx" class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+              <p id="err-nik" class="text-[11px] font-bold mt-1 hidden" style="color: var(--accent);">Wajib tepat 16 digit angka.</p>
+            </div>
+
+            <div>
+              <label for="reg-dob" class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Tanggal Lahir (17-65 Thn) *</label>
+              <input type="date" id="reg-dob" required class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+              <p id="err-dob" class="text-[11px] font-bold mt-1 hidden" style="color: var(--accent);">Usia wajib antara 17 hingga 65 tahun.</p>
+            </div>
+
+            <div>
+              <label for="reg-gender" class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Jenis Kelamin *</label>
+              <select id="reg-gender" required class="w-full rounded-xl px-3.5 py-2 text-sm font-semibold field-control">
+                <option value="Laki-laki">Laki-laki</option>
+                <option value="Perempuan">Perempuan</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Golongan Darah & Rhesus *</label>
+              <div class="grid grid-cols-2 gap-2">
+                <select id="reg-abo" required class="rounded-xl px-3 py-2 text-sm font-extrabold field-control">
+                  <option value="A">Gol. A</option>
+                  <option value="B">Gol. B</option>
+                  <option value="AB">Gol. AB</option>
+                  <option value="O" selected>Gol. O</option>
+                </select>
+                <select id="reg-rh" required class="rounded-xl px-3 py-2 text-sm font-extrabold field-control">
+                  <option value="+" selected>Rh (+)</option>
+                  <option value="-">Rh (-)</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label for="reg-weight" class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Berat Badan (kg, min. 45) *</label>
+              <input type="number" id="reg-weight" required min="30" max="200" step="0.5" placeholder="65" class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+              <p id="err-weight" class="text-[11px] font-bold mt-1 hidden" style="color: var(--accent);">Berat badan minimal adalah 45 kg.</p>
+            </div>
+
+            <div>
+              <label for="reg-phone" class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">No. WhatsApp Aktif *</label>
+              <input type="tel" id="reg-phone" required placeholder="081256789012" class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+            </div>
+
+            <div>
+              <label for="reg-city" class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Kota / Kabupaten Domisili *</label>
+              <input type="text" id="reg-city" required value="Kab. Landak" placeholder="Kab. Landak / Pontianak" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+
+            <div>
+              <label for="reg-last-donor" class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Tanggal Donor Terakhir</label>
+              <input type="date" id="reg-last-donor" class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+            </div>
+          </div>
+
+          <h2 class="text-xs font-extrabold uppercase tracking-wider pt-2 pb-2 border-b" style="color: var(--accent); border-color: var(--border-control);">2. Checklist Skrining Kesehatan 4 Poin</h2>
+
+          <div class="space-y-2">
+            <label class="flex items-start gap-3 p-3 rounded-2xl surface-inset cursor-pointer">
+              <input type="checkbox" required class="mt-0.5 w-4 h-4 accent-rose-600 rounded" />
+              <span class="text-xs leading-snug">Tidak sedang demam, flu, batuk, atau infeksi akut dalam 14 hari terakhir.</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-2xl surface-inset cursor-pointer">
+              <input type="checkbox" required class="mt-0.5 w-4 h-4 accent-rose-600 rounded" />
+              <span class="text-xs leading-snug">Tidak mengonsumsi antibiotik, aspirin, atau pengencer darah dalam 7 hari terakhir.</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-2xl surface-inset cursor-pointer">
+              <input type="checkbox" required class="mt-0.5 w-4 h-4 accent-rose-600 rounded" />
+              <span class="text-xs leading-snug">Tidak bertato, tindik, atau tindakan bedah minor dalam 6 bulan terakhir.</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-2xl surface-inset cursor-pointer">
+              <input type="checkbox" required class="mt-0.5 w-4 h-4 accent-rose-600 rounded" />
+              <span class="text-xs leading-snug">Tidak sedang hamil, menyusui, atau menstruasi berat (khusus perempuan).</span>
+            </label>
+          </div>
+
+          <div class="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+            <button type="button" onclick="resetRegisterForm()" class="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold btn-tactile">Reset Form</button>
+            <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl text-xs sm:text-sm font-extrabold btn-cta">
+              Simpan & Terbitkan Kartu Digital
+            </button>
+          </div>
+        </form>
+
+        <!-- Sticky Live Digital Card Preview Column (5 cols on desktop) -->
+        <div class="desk:col-span-5 space-y-4 desk:sticky desk:top-20">
+          <div class="surface-card rounded-3xl p-4 sm:p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs sm:text-sm font-extrabold">Pratinjau Langsung Kartu Digital</h3>
+              <span id="live-elig-pill" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold pill-ok">Siap Donor</span>
+            </div>
+
+            <!-- Live Mini Card -->
+            <div class="rounded-2xl bg-gradient-to-br from-rose-600 via-red-700 to-slate-900 text-white p-5 shadow-xl relative overflow-hidden">
+              <div class="flex items-start justify-between">
+                <div>
+                  <span class="text-[10px] uppercase tracking-widest text-white/75 font-bold block">NadiDonor Official ID</span>
+                  <span class="text-sm font-extrabold">Kartu Pendonor Digital</span>
+                </div>
+                <div class="w-12 h-12 rounded-xl bg-white text-rose-600 flex items-center justify-center font-extrabold text-xl tabular-nums shadow" id="live-blood-badge">
+                  O+
+                </div>
+              </div>
+
+              <div class="mt-5">
+                <span class="text-[10px] uppercase text-white/70 block">Nama Lengkap Pendonor</span>
+                <p class="text-base sm:text-lg font-extrabold truncate" id="live-name">Calon Pendonor NadiDonor</p>
+              </div>
+
+              <div class="mt-4 pt-3 border-t border-white/20 grid grid-cols-3 gap-2 text-xs">
+                <div>
+                  <span class="text-[10px] text-white/70 block">Domisili</span>
+                  <span class="font-bold truncate block" id="live-city">Kab. Landak</span>
+                </div>
+                <div>
+                  <span class="text-[10px] text-white/70 block">Biometrik</span>
+                  <span class="font-bold tabular-nums" id="live-bio">- kg / - thn</span>
+                </div>
+                <div class="text-right">
+                  <span class="text-[10px] text-white/70 block">Interval</span>
+                  <span class="font-bold tabular-nums" id="live-interval">Siap Donor</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Real-time Validation Checklist -->
+            <div class="surface-inset rounded-2xl p-3.5 space-y-2 text-xs">
+              <h4 class="font-extrabold uppercase tracking-wider text-[10px]" style="color: var(--text-muted);">Validasi Kelayakan Otomatis</h4>
+              <div class="flex justify-between">
+                <span style="color: var(--text-secondary);">NIK (16 digit)</span>
+                <span id="chk-nik" class="font-bold tabular-nums">0 / 16 digit</span>
+              </div>
+              <div class="flex justify-between">
+                <span style="color: var(--text-secondary);">Usia (17-65 tahun)</span>
+                <span id="chk-age" class="font-bold tabular-nums">Menunggu tanggal lahir</span>
+              </div>
+              <div class="flex justify-between">
+                <span style="color: var(--text-secondary);">Berat Badan (>= 45 kg)</span>
+                <span id="chk-weight" class="font-bold tabular-nums">Menunggu input</span>
+              </div>
+              <div class="flex justify-between">
+                <span style="color: var(--text-secondary);">Jeda Donor (>= 60 hari)</span>
+                <span id="chk-interval" class="font-bold tabular-nums">Siap Donor</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VIEW 3: FORM REQUEST KEBUTUHAN DARAH KLINIS                           -->
+    <!-- ===================================================================== -->
+    <section id="view-request" class="workspace-view hidden">
+      <div class="mb-4">
+        <h1 class="fluid-h1 font-extrabold">Formulir Request Kebutuhan Darah</h1>
+        <p class="text-xs sm:text-sm mt-0.5" style="color: var(--text-secondary);">Publikasikan kebutuhan darah pasien secara lengkap ke Bursa Darah.</p>
+      </div>
+
+      <form id="blood-request-form" class="surface-card rounded-3xl p-4 sm:p-6 space-y-5">
+        <div>
+          <h2 class="text-xs font-extrabold uppercase tracking-wider pb-2 mb-3.5 border-b" style="color: var(--accent); border-color: var(--border-control);">1. Data Klinis Pasien & Rumah Sakit</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 desk:grid-cols-3 gap-3.5">
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Nama Lengkap Pasien *</label>
+              <input type="text" id="req-patient" required placeholder="Contoh: Ny. Siti Aminah" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Usia Pasien (Tahun) *</label>
+              <input type="number" id="req-age" required min="0" max="120" placeholder="42" class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Diagnosis / Indikasi Medis *</label>
+              <input type="text" id="req-diagnosis" required placeholder="Contoh: Anemia berat pasca operasi" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Nama Rumah Sakit / UTD *</label>
+              <input type="text" id="req-hospital" required placeholder="Contoh: RSUD Landak, Ngabang" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Bangsal / Ruangan & No. Bed *</label>
+              <input type="text" id="req-ward" required placeholder="Contoh: ICU Lt. 2 / Bed 04" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Kota / Kabupaten RS *</label>
+              <input type="text" id="req-city" required value="Kab. Landak" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Nomor Rekam Medis (RM) *</label>
+              <input type="text" id="req-mrn" required placeholder="Contoh: RM-2026-09412" class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Dokter Penanggung Jawab (DPJP) *</label>
+              <input type="text" id="req-doctor" required placeholder="Contoh: dr. Budi Santoso, Sp.PD" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h2 class="text-xs font-extrabold uppercase tracking-wider pb-2 mb-3.5 border-b" style="color: var(--accent); border-color: var(--border-control);">2. Spesifikasi Komponen Darah & Urgensi</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 desk:grid-cols-4 gap-3.5">
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Golongan Darah & Rhesus *</label>
+              <div class="grid grid-cols-2 gap-2">
+                <select id="req-abo" required class="rounded-xl px-3 py-2 text-sm font-extrabold field-control">
+                  <option value="A">A</option>
+                  <option value="B">B</option>
+                  <option value="AB">AB</option>
+                  <option value="O" selected>O</option>
+                </select>
+                <select id="req-rh" required class="rounded-xl px-3 py-2 text-sm font-extrabold field-control">
+                  <option value="+" selected>Rh (+)</option>
+                  <option value="-">Rh (-)</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Komponen Darah *</label>
+              <select id="req-component" required class="w-full rounded-xl px-3.5 py-2 text-sm font-semibold field-control">
+                <option value="PRC">Packed Red Cells (PRC)</option>
+                <option value="WB">Whole Blood (WB)</option>
+                <option value="TC">Thrombocyte Concentrate (TC)</option>
+                <option value="FFP">Fresh Frozen Plasma (FFP)</option>
+                <option value="Cryo">Cryoprecipitate (Cryo)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Jumlah Kantong (1-10) *</label>
+              <input type="number" id="req-bags" required min="1" max="10" value="2" class="w-full rounded-xl px-3.5 py-2 text-sm font-extrabold tabular-nums field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Tingkat Urgensi *</label>
+              <select id="req-urgency" required class="w-full rounded-xl px-3.5 py-2 text-sm font-bold field-control">
+                <option value="cito">Cito / Darurat (&lt; 2 Jam)</option>
+                <option value="mendesak" selected>Mendesak (&lt; 12 Jam)</option>
+                <option value="terjadwal">Terjadwal</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h2 class="text-xs font-extrabold uppercase tracking-wider pb-2 mb-3.5 border-b" style="color: var(--accent); border-color: var(--border-control);">3. Narahubung Keluarga & Catatan Klinis</h2>
+          <div class="grid grid-cols-1 desk:grid-cols-3 gap-3.5">
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Nama Narahubung *</label>
+              <input type="text" id="req-contact-name" required placeholder="Contoh: Bpk. Ahmad Fauzi (Suami)" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">No. WhatsApp / Telepon *</label>
+              <input type="tel" id="req-contact-phone" required placeholder="0813xxxxxxxx" class="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Catatan Bank Darah / Sampel</label>
+              <input type="text" id="req-notes" placeholder="Contoh: Sampel darah sudah di UTD PMI" class="w-full rounded-xl px-3.5 py-2 text-sm field-control" />
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t flex flex-col sm:flex-row items-center justify-between gap-3" style="border-color: var(--border-control);">
+          <p class="text-xs" style="color: var(--text-muted);">Permintaan langsung tampil di urutan teratas Bursa Darah dengan penanda sorotan.</p>
+          <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl text-xs sm:text-sm font-extrabold btn-cta">
+            Publikasikan Permintaan Darah
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VIEW 4: STUDIO KARTU DONOR DIGITAL (3D FLIP & HD PNG EXPORT)          -->
+    <!-- ===================================================================== -->
+    <section id="view-kartu" class="workspace-view hidden">
+      <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 class="fluid-h1 font-extrabold">Kartu Donor Digital Interaktif</h1>
+          <p class="text-xs sm:text-sm mt-0.5" style="color: var(--text-secondary);">Klik kartu untuk membalik 3D, pilih gaya kartu, atau unduh file PNG resolusi tinggi.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <label class="text-xs font-bold whitespace-nowrap" style="color: var(--text-secondary);">Pendonor:</label>
+          <select id="card-donor-selector" onchange="selectCardDonor(this.value)" class="rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold field-control max-w-xs"></select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 desk:grid-cols-12 gap-5 items-start">
+        <!-- 3D Card Stage (7 cols on desktop) -->
+        <div class="desk:col-span-7 surface-card rounded-3xl p-4 sm:p-7 flex flex-col items-center">
+          <!-- Card Finish Selector & Flip Button -->
+          <div class="w-full flex flex-wrap items-center justify-between gap-2 mb-5">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-bold mr-1" style="color: var(--text-muted);">Gaya:</span>
+              <button type="button" onclick="setCardSkin('sync')" data-skin="sync" class="card-skin-btn px-2.5 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px]">Ikuti Tema</button>
+              <button type="button" onclick="setCardSkin('crimson')" data-skin="crimson" class="card-skin-btn px-2.5 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px]">Crimson Royal</button>
+              <button type="button" onclick="setCardSkin('obsidian')" data-skin="obsidian" class="card-skin-btn px-2.5 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px]">Obsidian Neon</button>
+              <button type="button" onclick="setCardSkin('platinum')" data-skin="platinum" class="card-skin-btn px-2.5 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px]">Platinum Soft</button>
+            </div>
+
+            <button type="button" onclick="flipDigitalCard()" class="px-3 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px] flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+              <span>Balik (<span id="card-side-label">Depan</span>)</span>
+            </button>
+          </div>
+
+          <!-- 3D Flippable ID Card -->
+          <div id="printable-card-area" class="w-full max-w-[460px] perspective-1200 cursor-pointer select-none" onclick="flipDigitalCard()" title="Klik kartu untuk membalik">
+            <div id="digital-card-inner" class="relative w-full aspect-[1.586/1] transform-style-3d">
+
+              <!-- FRONT FACE -->
+              <div id="card-front-face" class="absolute inset-0 backface-hidden rounded-2xl p-4 sm:p-6 flex flex-col justify-between overflow-hidden shadow-2xl border border-white/25">
+                <svg class="absolute -right-8 -bottom-8 w-44 h-44 opacity-10 pointer-events-none" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7V2z"/>
+                </svg>
+
+                <!-- Top Header -->
+                <div class="flex items-start justify-between gap-3 relative z-10">
+                  <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center">
+                      <svg class="w-4 h-4 sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 2.25c-.45 0-.87.22-1.13.59C9.18 5.24 5.25 11.12 5.25 15a6.75 6.75 0 0013.5 0c0-3.88-3.93-9.76-5.62-12.16a1.38 1.38 0 00-1.13-.59z"/>
+                      </svg>
+                    </div>
+                    <div>
+                      <span class="text-sm sm:text-base font-extrabold tracking-tight block leading-none">NadiDonor</span>
+                      <span class="text-[9px] sm:text-[10px] uppercase tracking-widest opacity-80 font-bold block mt-1">Kartu Pendonor Digital</span>
+                    </div>
+                  </div>
+
+                  <!-- Holographic Seal & Blood Badge -->
+                  <div class="flex items-center gap-2">
+                    <div class="hidden sm:flex flex-col items-center justify-center w-9 h-9 rounded-full bg-gradient-to-tr from-amber-200/40 via-cyan-200/40 to-rose-200/40 border border-white/40 text-[8px] font-extrabold tracking-tighter text-center leading-none">
+                      <span>VERIFIED</span>
+                      <span class="opacity-80 mt-0.5">PMI/ID</span>
+                    </div>
+                    <div class="bg-white text-slate-900 rounded-xl px-2.5 sm:px-3 py-1 sm:py-1.5 text-center shadow-md min-w-[60px]">
+                      <span class="text-[8px] sm:text-[9px] font-extrabold uppercase tracking-wider text-slate-500 block leading-none">Gol. Darah</span>
+                      <span id="card-blood-type" class="text-xl sm:text-2xl font-extrabold text-rose-600 tabular-nums leading-tight block mt-0.5">O+</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Center Details + SVG QR Code -->
+                <div class="flex items-end justify-between gap-3 my-auto relative z-10 pt-1">
+                  <div class="min-w-0 flex-1">
+                    <span class="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-75 block">ID Registrasi Pendonor</span>
+                    <span id="card-donor-id" class="text-xs sm:text-sm font-extrabold tracking-wider tabular-nums block">ND-2026-8841</span>
+
+                    <span class="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-75 block mt-1.5">Nama Lengkap</span>
+                    <h2 id="card-donor-name" class="text-sm sm:text-xl font-extrabold tracking-tight truncate">Rizky Pratama Putra</h2>
+                  </div>
+
+                  <div id="card-qr-svg-wrap" class="bg-white p-1.5 rounded-xl shadow-md shrink-0 w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center">
+                    <!-- Deterministic SVG QR injected by JS -->
+                  </div>
+                </div>
+
+                <!-- Bottom Row -->
+                <div class="pt-2 border-t border-white/20 flex items-center justify-between gap-2 text-[11px] sm:text-xs relative z-10">
+                  <div>
+                    <span class="text-[8px] sm:text-[9px] uppercase opacity-70 block">Terbit</span>
+                    <span id="card-issued" class="font-bold tabular-nums">15 Jan 2026</span>
+                  </div>
+                  <div>
+                    <span class="text-[8px] sm:text-[9px] uppercase opacity-70 block">Domisili</span>
+                    <span id="card-city" class="font-bold truncate max-w-[110px] block">Kab. Landak</span>
+                  </div>
+                  <div class="text-right">
+                    <span class="text-[8px] sm:text-[9px] uppercase opacity-70 block">Kelayakan</span>
+                    <span id="card-eligibility-badge" class="inline-block px-2 py-0.5 rounded-md bg-white/20 font-extrabold text-[10px] sm:text-[11px] tabular-nums">Siap Donor</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- BACK FACE -->
+              <div id="card-back-face" class="absolute inset-0 backface-hidden rotate-y-180 rounded-2xl p-4 sm:p-6 bg-slate-900 text-slate-100 border border-slate-700 shadow-2xl flex flex-col justify-between">
+                <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+                  <div>
+                    <span class="text-[11px] sm:text-xs font-extrabold text-rose-400 tracking-wider">MATRIKS KOMPATIBILITAS TRANSFUSI</span>
+                    <p class="text-[9px] sm:text-[10px] text-slate-400">Standar Sel Darah Merah (PRC / Whole Blood)</p>
+                  </div>
+                  <span id="card-back-blood" class="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 font-extrabold text-xs sm:text-sm tabular-nums">O+</span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2.5 my-auto py-1.5">
+                  <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-2.5">
+                    <span class="text-[9px] sm:text-[10px] font-bold uppercase text-emerald-400 block">Dapat Mendonor Ke:</span>
+                    <p id="card-can-donate-to" class="text-xs sm:text-sm font-extrabold text-white mt-0.5 tabular-nums">O+, A+, B+, AB+</p>
+                  </div>
+                  <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-2.5">
+                    <span class="text-[9px] sm:text-[10px] font-bold uppercase text-sky-400 block">Dapat Menerima Dari:</span>
+                    <p id="card-can-receive-from" class="text-xs sm:text-sm font-extrabold text-white mt-0.5 tabular-nums">O+, O-</p>
+                  </div>
+                </div>
+
+                <div class="space-y-1 text-[10px] sm:text-[11px] text-slate-300 border-t border-slate-700 pt-2">
+                  <div class="flex justify-between">
+                    <span class="text-slate-400">Kontribusi & Dampak:</span>
+                    <strong id="card-back-impact" class="text-emerald-400 tabular-nums">4 Kantong (12 Nyawa Terselamatkan)</strong>
+                  </div>
+                  <div class="flex justify-between">
+                    <span class="text-slate-400">Kontak Darurat / WA:</span>
+                    <strong id="card-back-phone" class="text-white tabular-nums">081256789012</strong>
+                  </div>
+                  <p class="text-[9px] text-slate-400 pt-0.5">Catatan Medis: Tunjukkan kode QR ini kepada petugas UTD PMI saat registrasi donor.</p>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- Action Buttons: Download HD PNG, Copy ID, Print -->
+          <div class="w-full max-w-[460px] mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button type="button" onclick="downloadCardAsPNG()" class="sm:col-span-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold btn-cta flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+              Unduh Kartu PNG (HD)
+            </button>
+            <button type="button" onclick="copyCurrentDonorId()" class="px-3.5 py-2.5 rounded-xl text-xs font-extrabold btn-tactile flex items-center justify-center gap-1.5">
+              <span>Salin ID</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Donor Clinical Profile & Quick Log (5 cols on desktop) -->
+        <div class="desk:col-span-5 space-y-4">
+          <div class="surface-card rounded-3xl p-4 sm:p-5 space-y-3.5">
+            <h2 class="text-xs font-extrabold uppercase tracking-wider pb-2 border-b" style="color: var(--accent); border-color: var(--border-control);">Detail Klinis Pemilik Kartu</h2>
+            <dl class="space-y-2.5 text-xs sm:text-sm">
+              <div class="flex justify-between">
+                <dt style="color: var(--text-muted);">ID Pendonor</dt>
+                <dd id="detail-id" class="font-extrabold tabular-nums">-</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt style="color: var(--text-muted);">NIK Terdaftar</dt>
+                <dd id="detail-nik" class="font-bold tabular-nums">-</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt style="color: var(--text-muted);">Biometrik</dt>
+                <dd id="detail-biometric" class="font-bold tabular-nums">-</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt style="color: var(--text-muted);">Total Kontribusi</dt>
+                <dd id="detail-count" class="font-extrabold tabular-nums" style="color: var(--accent);">-</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt style="color: var(--text-muted);">Jadwal Donor Berikutnya</dt>
+                <dd id="detail-next-date" class="font-extrabold tabular-nums">-</dd>
+              </div>
+            </dl>
+
+            <div class="pt-3 border-t flex flex-col sm:flex-row gap-2" style="border-color: var(--border-control);">
+              <button type="button" onclick="recordDonationToday()" class="flex-1 py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile">
+                + Catat Donor Hari Ini
+              </button>
+              <button type="button" onclick="window.print()" class="py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile">
+                Cetak Kartu
+              </button>
+            </div>
+          </div>
+
+          <div class="surface-card rounded-3xl p-4 sm:p-5">
+            <h3 class="text-xs sm:text-sm font-extrabold mb-1.5">Profil Kompatibilitas <span id="info-blood-label" style="color: var(--accent);">O+</span></h3>
+            <p id="info-blood-desc" class="text-xs leading-relaxed" style="color: var(--text-secondary);"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VIEW 5: DIREKTORI UTD PMI, BOOKING JADWAL & CEK KELAYAKAN MEDIS        -->
+    <!-- ===================================================================== -->
+    <section id="view-utd" class="workspace-view hidden space-y-5">
+      <div>
+        <h1 class="fluid-h1 font-extrabold">Direktori UTD PMI & Cek Kelayakan Medis</h1>
+        <p class="text-xs sm:text-sm mt-0.5" style="color: var(--text-secondary);">Pantau antrean UTD terdekat, booking jadwal kunjungan, dan uji kompatibilitas transfusi.</p>
+      </div>
+
+      <!-- UTD PMI Directory Cards -->
+      <div id="utd-directory-grid" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <!-- Rendered by JS -->
+      </div>
+
+      <!-- Active Booking Tickets -->
+      <div class="surface-card rounded-3xl p-4 sm:p-5">
+        <div class="flex items-center justify-between pb-3 mb-3.5 border-b" style="border-color: var(--border-control);">
+          <h2 class="text-sm sm:text-base font-extrabold">Tiket Booking Jadwal Donor</h2>
+          <span id="booking-badge" class="px-2.5 py-1 rounded-full text-xs font-extrabold pill-ok tabular-nums">0 Tiket</span>
+        </div>
+        <div id="booking-tickets-list" class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <!-- Rendered by JS -->
+        </div>
+      </div>
+
+      <!-- Transfusion Compatibility Checker & Quick Eligibility Calculator -->
+      <div class="grid grid-cols-1 desk:grid-cols-12 gap-5 items-start">
+        <!-- Patient Transfusion Compatibility Checker (6 cols) -->
+        <div class="desk:col-span-6 surface-card rounded-3xl p-4 sm:p-5 space-y-4">
+          <div>
+            <h2 class="fluid-h2 font-extrabold">Pemeriksa Kecocokan Transfusi Pasien</h2>
+            <p class="text-xs mt-0.5" style="color: var(--text-secondary);">Pilih golongan darah pasien untuk melihat pendonor sel darah merah (PRC) dan plasma (FFP) yang kompatibel.</p>
+          </div>
+
+          <div class="grid grid-cols-4 gap-2" id="compat-patient-grid">
+            <!-- Rendered by JS -->
+          </div>
+
+          <div class="surface-inset rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase" style="color: var(--text-muted);">Golongan Darah Pasien</span>
+              <span id="compat-selected-badge" class="text-xl font-extrabold tabular-nums" style="color: var(--accent);">O+</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="surface-card rounded-xl p-3">
+                <span class="text-[10px] font-extrabold uppercase pill-ok px-2 py-0.5 rounded inline-block">Pendonor Sel Darah (PRC/WB):</span>
+                <div id="compat-rbc-list" class="flex flex-wrap gap-1.5 mt-2"></div>
+              </div>
+              <div class="surface-card rounded-xl p-3">
+                <span class="text-[10px] font-extrabold uppercase pill-warn px-2 py-0.5 rounded inline-block">Pendonor Plasma (FFP):</span>
+                <div id="compat-plasma-list" class="flex flex-wrap gap-1.5 mt-2"></div>
+              </div>
+            </div>
+            <p id="compat-explanation" class="text-xs leading-relaxed" style="color: var(--text-secondary);"></p>
+          </div>
+        </div>
+
+        <!-- Quick Eligibility Calculator (6 cols) -->
+        <div class="desk:col-span-6 surface-card rounded-3xl p-4 sm:p-5 space-y-4">
+          <div>
+            <h2 class="fluid-h2 font-extrabold">Kalkulator Kelayakan Donor Cepat</h2>
+            <p class="text-xs mt-0.5" style="color: var(--text-secondary);">Evaluasi parameter tanda vital dan interval waktu sebelum menuju UTD.</p>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Usia (Thn)</label>
+              <input type="number" id="calc-age" value="28" oninput="runMedicalCalculator()" class="w-full rounded-xl px-3 py-2 text-sm tabular-nums field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Berat Badan (kg)</label>
+              <input type="number" id="calc-weight" value="62" oninput="runMedicalCalculator()" class="w-full rounded-xl px-3 py-2 text-sm tabular-nums field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Kadar Hb (g/dL)</label>
+              <input type="number" step="0.1" id="calc-hb" value="14.2" oninput="runMedicalCalculator()" class="w-full rounded-xl px-3 py-2 text-sm tabular-nums field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Sistolik (mmHg)</label>
+              <input type="number" id="calc-sys" value="120" oninput="runMedicalCalculator()" class="w-full rounded-xl px-3 py-2 text-sm tabular-nums field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Diastolik (mmHg)</label>
+              <input type="number" id="calc-dia" value="80" oninput="runMedicalCalculator()" class="w-full rounded-xl px-3 py-2 text-sm tabular-nums field-control" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1" style="color: var(--text-secondary);">Jeda Donor (Hari)</label>
+              <input type="number" id="calc-days" value="75" oninput="runMedicalCalculator()" class="w-full rounded-xl px-3 py-2 text-sm tabular-nums field-control" />
+            </div>
+          </div>
+
+          <div id="calc-output-box" class="surface-inset rounded-2xl p-4 space-y-2">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Hidden High-Resolution Canvas for PNG Card Download -->
+  <canvas id="hd-export-canvas" width="1012" height="638" class="hidden"></canvas>
+
+  <script>
+    // =========================================================================
+    // DATA CONSTANTS & LOCALSTORAGE KEYS
+    // =========================================================================
+    const KEYS = {
+      THEME: 'nadidonor_v3_theme',
+      DONORS: 'nadidonor_v3_donors',
+      REQUESTS: 'nadidonor_v3_requests',
+      BOOKINGS: 'nadidonor_v3_bookings',
+      SELECTED_DONOR: 'nadidonor_v3_selected_donor',
+      CARD_SKIN: 'nadidonor_v3_card_skin'
+    };
+
+    const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+    const TRANSFUSION_RULES = {
+      'O-':  { rbcFrom: ['O-'], rbcTo: ['O-', 'O+', 'A-', 'A+', 'B-', 'B+', 'AB-', 'AB+'], plasmaFrom: ['O-', 'O+', 'A-', 'A+', 'B-', 'B+', 'AB-', 'AB+'], desc: 'Donor Universal sel darah merah (PRC). Pasien O- hanya dapat menerima sel darah merah dari O-.' },
+      'O+':  { rbcFrom: ['O-', 'O+'], rbcTo: ['O+', 'A+', 'B+', 'AB+'], plasmaFrom: ['O-', 'O+', 'A-', 'A+', 'B-', 'B+', 'AB-', 'AB+'], desc: 'Dapat mendonorkan PRC ke seluruh golongan Rhesus positif (+), serta menerima PRC dari O+ dan O-.' },
+      'A-':  { rbcFrom: ['O-', 'A-'], rbcTo: ['A-', 'A+', 'AB-', 'AB+'], plasmaFrom: ['A-', 'A+', 'AB-', 'AB+'], desc: 'Dapat mendonorkan sel darah merah ke golongan A dan AB baik Rhesus negatif maupun positif.' },
+      'A+':  { rbcFrom: ['O-', 'O+', 'A-', 'A+'], rbcTo: ['A+', 'AB+'], plasmaFrom: ['A-', 'A+', 'AB-', 'AB+'], desc: 'Pasien A+ dapat menerima sel darah merah dari golongan A+, A-, O+, dan O-.' },
+      'B-':  { rbcFrom: ['O-', 'B-'], rbcTo: ['B-', 'B+', 'AB-', 'AB+'], plasmaFrom: ['B-', 'B+', 'AB-', 'AB+'], desc: 'Dapat mendonorkan sel darah merah ke golongan B dan AB baik Rhesus negatif maupun positif.' },
+      'B+':  { rbcFrom: ['O-', 'O+', 'B-', 'B+'], rbcTo: ['B+', 'AB+'], plasmaFrom: ['B-', 'B+', 'AB-', 'AB+'], desc: 'Pasien B+ dapat menerima sel darah merah dari golongan B+, B-, O+, dan O-.' },
+      'AB-': { rbcFrom: ['O-', 'A-', 'B-', 'AB-'], rbcTo: ['AB-', 'AB+'], plasmaFrom: ['AB-', 'AB+'], desc: 'Donor plasma universal untuk Rhesus negatif; sel darah merahnya cocok untuk AB- dan AB+.' },
+      'AB+': { rbcFrom: ['O-', 'O+', 'A-', 'A+', 'B-', 'B+', 'AB-', 'AB+'], rbcTo: ['AB+'], plasmaFrom: ['AB-', 'AB+'], desc: 'Resipien Universal untuk sel darah merah (PRC), dapat menerima darah dari semua golongan.' }
+    };
+
+    const COMPONENT_NAMES = {
+      'PRC': 'Packed Red Cells (PRC)',
+      'WB': 'Whole Blood (WB)',
+      'TC': 'Thrombocyte Concentrate (TC)',
+      'FFP': 'Fresh Frozen Plasma (FFP)',
+      'Cryo': 'Cryoprecipitate (Cryo)'
+    };
+
+    const STOCK_DATA = [
+      { type: 'A+', bags: 34, target: 40 },
+      { type: 'A-', bags: 3,  target: 8 },
+      { type: 'B+', bags: 22, target: 35 },
+      { type: 'B-', bags: 4,  target: 8 },
+      { type: 'AB+', bags: 16, target: 20 },
+      { type: 'AB-', bags: 2,  target: 6 },
+      { type: 'O+', bags: 48, target: 50 },
+      { type: 'O-', bags: 4,  target: 10 }
+    ];
+
+    const UTD_LIST = [
+      {
+        id: 'UTD-01',
+        name: 'UTD PMI Kabupaten Landak',
+        address: 'Jl. Raya Ngabang - Pontianak Km. 3, Ngabang',
+        hours: '24 Jam Darurat • Donor: 08:00 - 20:00 WIB',
+        distance: '4.2 km',
+        queue: 'Lancar (< 10 mnt)',
+        status: 'ok',
+        phone: '0563-21455'
+      },
+      {
+        id: 'UTD-02',
+        name: 'Bank Darah RSUD Landak',
+        address: 'Kompleks RSUD Landak, Hilir Kantor, Ngabang',
+        hours: '24 Jam Non-Stop',
+        distance: '5.1 km',
+        queue: 'Moderat (3 Antrean)',
+        status: 'warn',
+        phone: '0563-21890'
+      },
+      {
+        id: 'UTD-03',
+        name: 'UTD PMI Kota Pontianak',
+        address: 'Jl. Ahmad Yani No. 22, Pontianak Selatan',
+        hours: '24 Jam (Whole Blood & Apheresis)',
+        distance: '142 km',
+        queue: 'Lancar (6 Kursi Kosong)',
+        status: 'ok',
+        phone: '0561-732888'
+      }
+    ];
+
+    const DEFAULT_DONORS = [
+      {
+        id: 'ND-2026-8841',
+        name: 'Rizky Pratama Putra',
+        nik: '6108011405960002',
+        dob: '1996-05-14',
+        gender: 'Laki-laki',
+        weight: 68,
+        bloodType: 'O+',
+        phone: '081256789012',
+        city: 'Kab. Landak',
+        lastDonorDate: '2026-09-12',
+        donationCount: 4,
+        registeredAt: '2026-01-15'
+      },
+      {
+        id: 'ND-2026-4190',
+        name: 'Maria Fransiska Sinta',
+        nik: '6171032208990005',
+        dob: '1999-08-22',
+        gender: 'Perempuan',
+        weight: 54,
+        bloodType: 'O-',
+        phone: '085245112233',
+        city: 'Kota Pontianak',
+        lastDonorDate: '2026-08-20',
+        donationCount: 6,
+        registeredAt: '2025-11-10'
+      }
+    ];
+
+    const DEFAULT_REQUESTS = [
+      {
+        id: 'REQ-901',
+        patientName: 'Tn. Yohanes Paulus',
+        patientAge: 54,
+        diagnosis: 'Perdarahan saluran cerna akut (Melena)',
+        hospital: 'RSUD Landak, Ngabang',
+        ward: 'IGD / Bed 02',
+        city: 'Kab. Landak',
+        mrn: 'RM-2026-88120',
+        doctor: 'dr. Andreas Kurniawan, Sp.PD',
+        bloodType: 'O+',
+        component: 'PRC',
+        bagsNeeded: 4,
+        bagsFulfilled: 2,
+        urgency: 'cito',
+        contactName: 'Ibu Marta (Istri)',
+        contactPhone: '081345990121',
+        notes: 'Sampel darah pasien sudah di Bank Darah RSUD Landak.',
+        timeLabel: '18 menit lalu'
+      },
+      {
+        id: 'REQ-902',
+        patientName: 'An. Rafa Alfarizi',
+        patientAge: 8,
+        diagnosis: 'Demam Berdarah Dengue (Trombosit 18.000/uL)',
+        hospital: 'RSUD dr. Soedarso',
+        ward: 'PICU Lt. 3 / Bed 05',
+        city: 'Kota Pontianak',
+        mrn: 'RM-2026-77419',
+        doctor: 'dr. Melati Putri, Sp.A',
+        bloodType: 'B+',
+        component: 'TC',
+        bagsNeeded: 3,
+        bagsFulfilled: 1,
+        urgency: 'mendesak',
+        contactName: 'Bpk. Dedi Kurniawan',
+        contactPhone: '081257883410',
+        notes: 'Dibutuhkan pendonor langsung di UTD PMI Kota Pontianak.',
+        timeLabel: '1 jam lalu'
+      },
+      {
+        id: 'REQ-903',
+        patientName: 'Ny. Marlina Sari',
+        patientAge: 31,
+        diagnosis: 'Persiapan Sectio Caesarea dengan anemia',
+        hospital: 'RS Santo Antonius',
+        ward: 'Kebidanan / Kamar 204',
+        city: 'Kota Pontianak',
+        mrn: 'RM-2026-66201',
+        doctor: 'dr. Hendra Wijaya, Sp.OG',
+        bloodType: 'A+',
+        component: 'PRC',
+        bagsNeeded: 2,
+        bagsFulfilled: 2,
+        urgency: 'terjadwal',
+        contactName: 'Bpk. Hendra',
+        contactPhone: '082155091122',
+        notes: 'Kebutuhan terpenuhi, terima kasih kepada para pendonor.',
+        timeLabel: '3 jam lalu'
+      },
+      {
+        id: 'REQ-904',
+        patientName: 'Tn. Bambang Sutrisno',
+        patientAge: 61,
+        diagnosis: 'Gagal ginjal kronis & anemia berat',
+        hospital: 'RSUD Ade Muhammad Djoen',
+        ward: 'Penyakit Dalam / Melati 3',
+        city: 'Kab. Sintang',
+        mrn: 'RM-2026-51092',
+        doctor: 'dr. Ratna Sari, Sp.PD',
+        bloodType: 'AB+',
+        component: 'WB',
+        bagsNeeded: 2,
+        bagsFulfilled: 0,
+        urgency: 'mendesak',
+        contactName: 'Sdr. Wahyu',
+        contactPhone: '085389012345',
+        notes: 'Keluarga menunggu di depan ruang laboratorium UTD RS.',
+        timeLabel: '4 jam lalu'
+      }
+    ];
+
+    // =========================================================================
+    // APPLICATION STATE
+    // =========================================================================
+    let appTheme = 'glass';
+    let donors = [];
+    let requests = [];
+    let bookings = [];
+    let selectedDonorId = '';
+    let cardSkin = 'sync';
+    let isCardFlipped = false;
+
+    // Filter state for Bursa Darah
+    let filterBloodType = 'ALL';
+    let filterUrgency = 'ALL';
+    let highlightedRequestId = '';
+
+    // Compatibility checker state
+    let selectedPatientBlood = 'O+';
+
+    function loadState() {
+      try {
+        appTheme = localStorage.getItem(KEYS.THEME) || 'glass';
+        donors = JSON.parse(localStorage.getItem(KEYS.DONORS)) || [...DEFAULT_DONORS];
+        requests = JSON.parse(localStorage.getItem(KEYS.REQUESTS)) || [...DEFAULT_REQUESTS];
+        bookings = JSON.parse(localStorage.getItem(KEYS.BOOKINGS)) || [];
+        selectedDonorId = localStorage.getItem(KEYS.SELECTED_DONOR) || donors[0]?.id || '';
+        cardSkin = localStorage.getItem(KEYS.CARD_SKIN) || 'sync';
+      } catch (e) {
+        donors = [...DEFAULT_DONORS];
+        requests = [...DEFAULT_REQUESTS];
+        bookings = [];
+        selectedDonorId = donors[0].id;
+      }
+    }
+
+    function saveState() {
+      localStorage.setItem(KEYS.THEME, appTheme);
+      localStorage.setItem(KEYS.DONORS, JSON.stringify(donors));
+      localStorage.setItem(KEYS.REQUESTS, JSON.stringify(requests));
+      localStorage.setItem(KEYS.BOOKINGS, JSON.stringify(bookings));
+      localStorage.setItem(KEYS.SELECTED_DONOR, selectedDonorId);
+      localStorage.setItem(KEYS.CARD_SKIN, cardSkin);
+    }
+
+    // =========================================================================
+    // THEME SWITCHER (GLASS, NEON, NEUMORPH)
+    // =========================================================================
+    function setAppTheme(theme) {
+      appTheme = theme;
+      document.documentElement.setAttribute('data-theme', theme);
+      localStorage.setItem(KEYS.THEME, theme);
+
+      document.querySelectorAll('.theme-pill-btn').forEach(btn => {
+        const active = btn.dataset.themeOpt === theme;
+        if (active) {
+          btn.style.background = 'var(--accent)';
+          btn.style.color = '#ffffff';
+          btn.style.boxShadow = 'var(--shadow-cta)';
+        } else {
+          btn.style.background = 'transparent';
+          btn.style.color = 'var(--text-secondary)';
+          btn.style.boxShadow = 'none';
+        }
+      });
+
+      if (cardSkin === 'sync') {
+        applyCardSkinStyles();
+      }
+    }
+
+    // =========================================================================
+    // ADAPTIVE NAVIGATION SWITCHER (DESKTOP + MOBILE BOTTOM TAB)
+    // =========================================================================
+    function switchTab(viewName) {
+      document.querySelectorAll('.workspace-view').forEach(v => v.classList.add('hidden'));
+      const target = document.getElementById(`view-${viewName}`);
+      if (target) target.classList.remove('hidden');
+
+      // Desktop nav buttons
+      document.querySelectorAll('.desk-tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === viewName;
+        if (active) {
+          btn.style.background = 'var(--surface-strong)';
+          btn.style.color = 'var(--accent)';
+          btn.style.boxShadow = 'var(--shadow-outset)';
+        } else {
+          btn.style.background = 'transparent';
+          btn.style.color = 'var(--text-secondary)';
+          btn.style.boxShadow = 'none';
+        }
+      });
+
+      // Mobile bottom tab buttons
+      document.querySelectorAll('.mob-tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === viewName;
+        if (active) {
+          btn.style.background = 'var(--accent-soft)';
+          btn.style.color = 'var(--accent)';
+        } else {
+          btn.style.background = 'transparent';
+          btn.style.color = 'var(--text-secondary)';
+        }
+      });
+
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      if (viewName === 'kartu') {
+        populateCardDonorSelector();
+        renderDigitalCard();
+      } else if (viewName === 'utd') {
+        renderUtdDirectory();
+        renderCompatibilityChecker();
+        runMedicalCalculator();
+      }
+    }
+
+    // =========================================================================
+    // UTILITIES
+    // =========================================================================
+    function calculateAge(dobStr) {
+      if (!dobStr) return null;
+      const dob = new Date(dobStr);
+      if (isNaN(dob.getTime())) return null;
+      const now = new Date();
+      let age = now.getFullYear() - dob.getFullYear();
+      const m = now.getMonth() - dob.getMonth();
+      if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) age--;
+      return age;
+    }
+
+    function formatDateID(dateStr) {
+      if (!dateStr) return '-';
+      const d = new Date(dateStr);
+      if (isNaN(d.getTime())) return dateStr;
+      return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function calculateEligibility(lastDonorDate) {
+      if (!lastDonorDate) {
+        return { eligible: true, label: 'Siap Donor', nextStr: 'Sekarang (Siap Donor)', daysLeft: 0 };
+      }
+      const last = new Date(lastDonorDate);
+      if (isNaN(last.getTime())) {
+        return { eligible: true, label: 'Siap Donor', nextStr: 'Sekarang', daysLeft: 0 };
+      }
+      const next = new Date(last);
+      next.setDate(next.getDate() + 60);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      next.setHours(0, 0, 0, 0);
+      const daysLeft = Math.ceil((next - today) / (1000 * 60 * 60 * 24));
+      if (daysLeft <= 0) {
+        return { eligible: true, label: 'Siap Donor', nextStr: 'Sekarang (Siap Donor)', daysLeft: 0 };
+      }
+      return { eligible: false, label: `Jeda ${daysLeft} Hari`, nextStr: `${formatDateID(next.toISOString().split('T')[0])} (${daysLeft} hari lagi)`, daysLeft };
+    }
+
+    function showToast(title, message, isError = false) {
+      const stack = document.getElementById('toast-stack');
+      const el = document.createElement('div');
+      el.className = 'pointer-events-auto surface-card rounded-2xl p-3.5 border-l-4 transition-all duration-200 transform -translate-y-2 opacity-0';
+      el.style.borderLeftColor = isError ? 'var(--accent)' : '#10b981';
+      el.innerHTML = `
+        <div class="flex items-start gap-2.5">
+          <span class="font-extrabold text-sm mt-0.5" style="color: ${isError ? 'var(--accent)' : '#10b981'};">${isError ? '!' : '✓'}</span>
+          <div class="flex-1 min-w-0">
+            <p class="text-xs font-extrabold">${title}</p>
+            <p class="text-[11px] mt-0.5" style="color: var(--text-secondary);">${message}</p>
+          </div>
+        </div>
+      `;
+      stack.appendChild(el);
+      requestAnimationFrame(() => el.classList.remove('-translate-y-2', 'opacity-0'));
+      setTimeout(() => {
+        el.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => el.remove(), 220);
+      }, 3800);
+    }
+
+    function copyTextFallback(text, successTitle) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(successTitle, 'Berhasil disalin ke papan klip.');
+      } catch (err) {
+        showToast('Gagal Menyalin', 'Silakan salin teks secara manual.', true);
+      }
+      document.body.removeChild(ta);
+    }
+
+    // =========================================================================
+    // VIEW 1: BURSA DARAH & INTERACTIVE BLOOD STOCK STRIP
+    // =========================================================================
+    function renderStockStrip() {
+      const grid = document.getElementById('stock-strip-grid');
+      grid.innerHTML = STOCK_DATA.map(item => {
+        const isCrit = item.bags < Math.ceil(item.target * 0.45);
+        const pct = Math.min(100, Math.round((item.bags / item.target) * 100));
+        const isSelected = filterBloodType === item.type;
+
+        return `
+          <button type="button" onclick="toggleBloodFilter('${item.type}')"
+            class="text-left rounded-2xl p-2.5 sm:p-3 transition min-h-[44px] flex flex-col justify-between ${isSelected ? 'btn-cta' : 'surface-inset'}"
+            title="Filter permintaan golongan ${item.type}">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-sm sm:text-base font-extrabold tabular-nums" style="${!isSelected && isCrit ? 'color: var(--accent);' : ''}">${item.type}</span>
+              <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${isSelected ? 'bg-white/20 text-white' : (isCrit ? 'pill-crit' : 'pill-ok')}">
+                ${isCrit ? 'KRITIS' : 'AMAN'}
+              </span>
+            </div>
+            <div class="mt-2">
+              <div class="flex items-baseline justify-between">
+                <span class="text-base sm:text-lg font-extrabold tabular-nums">${item.bags}</span>
+                <span class="text-[9px] opacity-75">ktg</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full mt-1 overflow-hidden" style="background: ${isSelected ? 'rgba(255,255,255,0.28)' : 'rgba(148,163,184,0.25)'};">
+                <div class="h-full rounded-full" style="width: ${pct}%; background: ${isSelected ? '#ffffff' : (isCrit ? 'var(--accent)' : '#10b981')};"></div>
+              </div>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      const clearBtn = document.getElementById('clear-blood-filter-btn');
+      if (filterBloodType !== 'ALL') {
+        clearBtn.classList.remove('hidden');
+        clearBtn.textContent = `Gol. ${filterBloodType} ✕`;
+      } else {
+        clearBtn.classList.add('hidden');
+      }
+    }
+
+    function toggleBloodFilter(type) {
+      filterBloodType = filterBloodType === type ? 'ALL' : type;
+      renderStockStrip();
+      renderBursaFeed();
+    }
+
+    function clearBloodFilter() {
+      filterBloodType = 'ALL';
+      renderStockStrip();
+      renderBursaFeed();
+    }
+
+    function setUrgencyFilter(urg) {
+      filterUrgency = urg;
+      document.querySelectorAll('.urg-chip-btn').forEach(btn => {
+        const active = btn.dataset.urg === urg;
+        if (active) {
+          btn.style.background = 'var(--accent)';
+          btn.style.color = '#ffffff';
+          btn.style.boxShadow = 'var(--shadow-cta)';
+        } else {
+          btn.style.background = 'var(--surface-inset)';
+          btn.style.color = 'var(--text-secondary)';
+          btn.style.boxShadow = 'none';
+        }
+      });
+      renderBursaFeed();
+    }
+
+    function renderBursaFeed() {
+      const search = document.getElementById('bursa-search').value.trim().toLowerCase();
+      const comp = document.getElementById('bursa-component').value;
+
+      const filtered = requests.filter(r => {
+        if (filterBloodType !== 'ALL' && r.bloodType !== filterBloodType) return false;
+        if (filterUrgency !== 'ALL' && r.urgency !== filterUrgency) return false;
+        if (comp !== 'ALL' && r.component !== comp) return false;
+        if (search) {
+          const hay = `${r.patientName} ${r.hospital} ${r.city} ${r.diagnosis} ${r.ward}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+
+      const grid = document.getElementById('bursa-feed-grid');
+      const empty = document.getElementById('bursa-empty-state');
+
+      if (filtered.length === 0) {
+        grid.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      grid.innerHTML = filtered.map(req => {
+        const isDone = req.bagsFulfilled >= req.bagsNeeded;
+        const pct = Math.min(100, Math.round((req.bagsFulfilled / req.bagsNeeded) * 100));
+        const isHighlighted = req.id === highlightedRequestId;
+
+        let urgPill = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold pill-ok">Terjadwal</span>`;
+        if (req.urgency === 'cito') {
+          urgPill = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold pill-crit inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-current animate-ping"></span>Cito (&lt;2 Jam)</span>`;
+        } else if (req.urgency === 'mendesak') {
+          urgPill = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold pill-warn">Mendesak (&lt;12 Jam)</span>`;
+        }
+
+        return `
+          <article class="surface-card rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-3.5 ${isHighlighted ? 'newly-created-highlight' : ''}">
+            <div>
+              <!-- Header -->
+              <div class="flex items-start justify-between gap-2.5">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl text-white flex flex-col items-center justify-center shrink-0" style="background: ${isDone ? '#10b981' : 'var(--accent)'}; box-shadow: var(--shadow-cta);">
+                    <span class="text-lg sm:text-xl font-extrabold leading-none tabular-nums">${req.bloodType}</span>
+                    <span class="text-[9px] font-extrabold tracking-wider mt-0.5">${req.component}</span>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      ${urgPill}
+                      <span class="text-[10px] font-bold tabular-nums" style="color: var(--text-muted);">${req.timeLabel || 'Baru saja'}</span>
+                    </div>
+                    <h2 class="text-sm sm:text-base font-extrabold mt-1 truncate">${req.patientName} <span class="text-xs font-semibold" style="color: var(--text-muted);">(${req.patientAge} thn)</span></h2>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Clinical Details -->
+              <div class="mt-3 surface-inset rounded-2xl p-3 text-xs space-y-1.5">
+                <div class="flex justify-between gap-2">
+                  <span style="color: var(--text-muted);">Rumah Sakit:</span>
+                  <span class="font-bold text-right">${req.hospital} (${req.city})</span>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <span style="color: var(--text-muted);">Ruang / No. RM:</span>
+                  <span class="font-semibold text-right tabular-nums">${req.ward} • ${req.mrn}</span>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <span style="color: var(--text-muted);">Diagnosis:</span>
+                  <span class="font-semibold text-right">${req.diagnosis}</span>
+                </div>
+              </div>
+
+              ${req.notes ? `<p class="mt-2 text-[11px] italic" style="color: var(--text-secondary);">"${req.notes}"</p>` : ''}
+            </div>
+
+            <!-- Progress & One-Tap Actions -->
+            <div class="pt-3 border-t space-y-3" style="border-color: var(--border-control);">
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <span class="font-bold" style="color: var(--text-secondary);">Progres Kantong</span>
+                  <span class="font-extrabold tabular-nums" style="color: ${isDone ? '#10b981' : 'var(--accent)'};">${req.bagsFulfilled} / ${req.bagsNeeded} Kantong (${pct}%)</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-slate-400/20 overflow-hidden">
+                  <div class="h-full rounded-full transition-all duration-300" style="width: ${pct}%; background: ${isDone ? '#10b981' : 'var(--accent)'};"></div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-between gap-2">
+                <button type="button" onclick="copyTextFallback('${req.contactPhone}', 'Kontak ${req.contactName} Disalin')" class="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[40px] truncate">
+                  Hubungi Keluarga
+                </button>
+                <button type="button" onclick="shareBroadcastWA('${req.id}')" class="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[40px] truncate">
+                  Salin Broadcast WA
+                </button>
+
+                ${isDone
+                  ? `<span class="col-span-2 sm:ml-auto px-3.5 py-2 rounded-xl text-xs font-extrabold pill-ok text-center">Terpenuhi</span>`
+                  : `<button type="button" onclick="openHelpModal('${req.id}')" class="col-span-2 sm:ml-auto px-4 py-2 rounded-xl text-xs font-extrabold btn-cta min-h-[44px]">
+                      Saya Siap Donor
+                    </button>`
+                }
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function shareBroadcastWA(reqId) {
+      const req = requests.find(r => r.id === reqId);
+      if (!req) return;
+      const msg = `*[BUTUH DONOR DARAH DARURAT - NADIDONOR]*
+Pasien: ${req.patientName} (${req.patientAge} thn)
+Golongan Darah: *${req.bloodType}* (${COMPONENT_NAMES[req.component] || req.component})
+Kebutuhan: *${req.bagsNeeded - req.bagsFulfilled} Kantong*
+Lokasi RS: ${req.hospital} - ${req.ward} (${req.city})
+No. RM: ${req.mrn}
+Narahubung Keluarga: ${req.contactName} (${req.contactPhone})
+Catatan: ${req.notes || '-'}
+
+Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
+      copyTextFallback(msg, 'Format Broadcast WA Disalin');
+    }
+
+    // Modal "Saya Siap Donor"
+    function openHelpModal(reqId) {
+      const req = requests.find(r => r.id === reqId);
+      if (!req) return;
+      document.getElementById('modal-request-id').value = req.id;
+      document.getElementById('modal-patient-subtitle').textContent = `Pasien: ${req.patientName} (${req.mrn})`;
+      document.getElementById('modal-hospital').textContent = `${req.hospital} • ${req.ward}`;
+      document.getElementById('modal-blood-detail').textContent = `${req.bloodType} (${req.component}) • Kurang ${req.bagsNeeded - req.bagsFulfilled} Kantong`;
+      document.getElementById('modal-contact').textContent = `${req.contactName} (${req.contactPhone})`;
+
+      const sel = document.getElementById('modal-donor-select');
+      sel.innerHTML = '<option value="">-- Isi Nama Secara Manual --</option>';
+      donors.forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d.id;
+        opt.textContent = `${d.name} (${d.bloodType} • ${d.id})`;
+        sel.appendChild(opt);
+      });
+
+      if (donors.length > 0) {
+        sel.value = donors[0].id;
+        handleModalDonorSelect();
+      } else {
+        checkModalCompatibility();
+      }
+
+      const modal = document.getElementById('help-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeHelpModal() {
+      const modal = document.getElementById('help-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function handleModalDonorSelect() {
+      const id = document.getElementById('modal-donor-select').value;
+      const donor = donors.find(d => d.id === id);
+      if (donor) {
+        document.getElementById('modal-donor-name').value = donor.name;
+        document.getElementById('modal-donor-blood').value = donor.bloodType;
+        document.getElementById('modal-donor-phone').value = donor.phone;
+      }
+      checkModalCompatibility();
+    }
+
+    function checkModalCompatibility() {
+      const req = requests.find(r => r.id === document.getElementById('modal-request-id').value);
+      const donorBlood = document.getElementById('modal-donor-blood').value;
+      const alertBox = document.getElementById('modal-compat-alert');
+      if (!req) return;
+      const validDonors = TRANSFUSION_RULES[req.bloodType]?.rbcFrom || [];
+      if (!validDonors.includes(donorBlood)) {
+        alertBox.classList.remove('hidden');
+        alertBox.innerHTML = `<strong>Catatan Kompatibilitas:</strong> Golongan <strong>${donorBlood}</strong> tidak cocok langsung untuk pasien <strong>${req.bloodType}</strong>, namun tetap dapat tercatat sebagai donor pengganti stok di UTD PMI.`;
+      } else {
+        alertBox.classList.add('hidden');
+      }
+    }
+
+    document.getElementById('confirm-help-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const reqId = document.getElementById('modal-request-id').value;
+      const donorName = document.getElementById('modal-donor-name').value.trim();
+      const donorBlood = document.getElementById('modal-donor-blood').value;
+      const req = requests.find(r => r.id === reqId);
+
+      if (req && req.bagsFulfilled < req.bagsNeeded) {
+        req.bagsFulfilled += 1;
+
+        const matchedDonor = donors.find(d => d.name.toLowerCase() === donorName.toLowerCase());
+        if (matchedDonor) {
+          matchedDonor.donationCount = (matchedDonor.donationCount || 0) + 1;
+          matchedDonor.lastDonorDate = new Date().toISOString().split('T')[0];
+        }
+
+        saveState();
+        refreshAll();
+        showToast('Konfirmasi Berhasil', `Terima kasih ${donorName} (${donorBlood}). Progres kantong ${req.patientName} bertambah +1.`);
+      }
+      closeHelpModal();
+    });
+
+    // =========================================================================
+    // VIEW 2: PENDAFTARAN PENDONOR & STICKY LIVE PREVIEW
+    // =========================================================================
+    function initRegisterForm() {
+      const ids = ['reg-name', 'reg-nik', 'reg-dob', 'reg-weight', 'reg-abo', 'reg-rh', 'reg-city', 'reg-last-donor'];
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        el.addEventListener('input', updateRegisterPreview);
+        el.addEventListener('change', updateRegisterPreview);
+      });
+
+      document.getElementById('donor-register-form').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const nik = document.getElementById('reg-nik').value.replace(/\D/g, '');
+        const age = calculateAge(document.getElementById('reg-dob').value);
+        const weight = parseFloat(document.getElementById('reg-weight').value);
+
+        let hasErr = false;
+        if (nik.length !== 16) { document.getElementById('err-nik').classList.remove('hidden'); hasErr = true; }
+        if (age === null || age < 17 || age > 65) { document.getElementById('err-dob').classList.remove('hidden'); hasErr = true; }
+        if (isNaN(weight) || weight < 45) { document.getElementById('err-weight').classList.remove('hidden'); hasErr = true; }
+
+        if (hasErr) {
+          showToast('Periksa Input Anda', 'Pastikan NIK 16 digit, usia 17-65 tahun, dan berat badan >= 45 kg.', true);
+          return;
+        }
+
+        const newDonor = {
+          id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+          name: document.getElementById('reg-name').value.trim(),
+          nik: nik,
+          dob: document.getElementById('reg-dob').value,
+          gender: document.getElementById('reg-gender').value,
+          weight: weight,
+          bloodType: `${document.getElementById('reg-abo').value}${document.getElementById('reg-rh').value}`,
+          phone: document.getElementById('reg-phone').value.trim(),
+          city: document.getElementById('reg-city').value.trim(),
+          lastDonorDate: document.getElementById('reg-last-donor').value || '',
+          donationCount: document.getElementById('reg-last-donor').value ? 1 : 0,
+          registeredAt: new Date().toISOString().split('T')[0]
+        };
+
+        donors.unshift(newDonor);
+        selectedDonorId = newDonor.id;
+        saveState();
+        refreshAll();
+        showToast('Kartu Digital Diterbitkan', `Selamat bergabung ${newDonor.name}! ID: ${newDonor.id}`);
+        resetRegisterForm();
+        switchTab('kartu');
+      });
+    }
+
+    function updateRegisterPreview() {
+      const name = document.getElementById('reg-name').value.trim() || 'Calon Pendonor NadiDonor';
+      const nikEl = document.getElementById('reg-nik');
+      const nik = nikEl.value.replace(/\D/g, '');
+      nikEl.value = nik;
+
+      const age = calculateAge(document.getElementById('reg-dob').value);
+      const weight = parseFloat(document.getElementById('reg-weight').value);
+      const blood = `${document.getElementById('reg-abo').value}${document.getElementById('reg-rh').value}`;
+      const city = document.getElementById('reg-city').value.trim() || '-';
+      const elig = calculateEligibility(document.getElementById('reg-last-donor').value);
+
+      document.getElementById('live-name').textContent = name;
+      document.getElementById('live-blood-badge').textContent = blood;
+      document.getElementById('live-city').textContent = city;
+      document.getElementById('live-bio').textContent = `${!isNaN(weight) && weight > 0 ? weight + ' kg' : '- kg'} / ${age !== null ? age + ' thn' : '- thn'}`;
+      document.getElementById('live-interval').textContent = elig.label;
+
+      const pill = document.getElementById('live-elig-pill');
+      pill.textContent = elig.label;
+      pill.className = `px-2.5 py-1 rounded-full text-[11px] font-extrabold ${elig.eligible ? 'pill-ok' : 'pill-warn'}`;
+
+      document.getElementById('chk-nik').textContent = nik.length === 16 ? 'Valid (16 digit)' : `${nik.length} / 16 digit`;
+      if (nik.length === 16) document.getElementById('err-nik').classList.add('hidden');
+
+      if (age !== null) {
+        document.getElementById('chk-age').textContent = age >= 17 && age <= 65 ? `${age} thn (Memenuhi)` : `${age} thn (Luar batas)`;
+        if (age >= 17 && age <= 65) document.getElementById('err-dob').classList.add('hidden');
+      } else {
+        document.getElementById('chk-age').textContent = 'Menunggu tanggal lahir';
+      }
+
+      if (!isNaN(weight) && weight > 0) {
+        document.getElementById('chk-weight').textContent = weight >= 45 ? `${weight} kg (Memenuhi)` : `${weight} kg (< 45 kg)`;
+        if (weight >= 45) document.getElementById('err-weight').classList.add('hidden');
+      } else {
+        document.getElementById('chk-weight').textContent = 'Menunggu input';
+      }
+
+      document.getElementById('chk-interval').textContent = elig.label;
+    }
+
+    function resetRegisterForm() {
+      document.getElementById('donor-register-form').reset();
+      document.getElementById('reg-city').value = 'Kab. Landak';
+      document.getElementById('err-nik').classList.add('hidden');
+      document.getElementById('err-dob').classList.add('hidden');
+      document.getElementById('err-weight').classList.add('hidden');
+      updateRegisterPreview();
+    }
+
+    // =========================================================================
+    // VIEW 3: FORM REQUEST DARAH
+    // =========================================================================
+    function initRequestForm() {
+      document.getElementById('blood-request-form').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const newReq = {
+          id: `REQ-${Math.floor(100 + Math.random() * 899)}`,
+          patientName: document.getElementById('req-patient').value.trim(),
+          patientAge: parseInt(document.getElementById('req-age').value, 10) || 0,
+          diagnosis: document.getElementById('req-diagnosis').value.trim(),
+          hospital: document.getElementById('req-hospital').value.trim(),
+          ward: document.getElementById('req-ward').value.trim(),
+          city: document.getElementById('req-city').value.trim(),
+          mrn: document.getElementById('req-mrn').value.trim(),
+          doctor: document.getElementById('req-doctor').value.trim(),
+          bloodType: `${document.getElementById('req-abo').value}${document.getElementById('req-rh').value}`,
+          component: document.getElementById('req-component').value,
+          bagsNeeded: parseInt(document.getElementById('req-bags').value, 10) || 1,
+          bagsFulfilled: 0,
+          urgency: document.getElementById('req-urgency').value,
+          contactName: document.getElementById('req-contact-name').value.trim(),
+          contactPhone: document.getElementById('req-contact-phone').value.trim(),
+          notes: document.getElementById('req-notes').value.trim(),
+          timeLabel: 'Baru saja'
+        };
+
+        requests.unshift(newReq);
+        highlightedRequestId = newReq.id;
+        filterBloodType = 'ALL';
+        filterUrgency = 'ALL';
+        document.getElementById('bursa-search').value = '';
+        document.getElementById('bursa-component').value = 'ALL';
+
+        saveState();
+        refreshAll();
+        this.reset();
+        document.getElementById('req-city').value = 'Kab. Landak';
+        document.getElementById('req-bags').value = '2';
+
+        showToast('Permintaan Dipublikasikan', `Kebutuhan ${newReq.bagsNeeded} kantong ${newReq.bloodType} untuk ${newReq.patientName} kini tayang.`);
+        switchTab('bursa');
+      });
+    }
+
+    // =========================================================================
+    // VIEW 4: KARTU DIGITAL 3D (DETERMINISTIC SVG QR + HD CANVAS PNG)
+    // =========================================================================
+    function populateCardDonorSelector() {
+      const sel = document.getElementById('card-donor-selector');
+      sel.innerHTML = '';
+      donors.forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d.id;
+        opt.textContent = `${d.name} (${d.bloodType})`;
+        if (d.id === selectedDonorId) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+
+    function selectCardDonor(id) {
+      selectedDonorId = id;
+      localStorage.setItem(KEYS.SELECTED_DONOR, id);
+      renderDigitalCard();
+    }
+
+    function setCardSkin(skin) {
+      cardSkin = skin;
+      localStorage.setItem(KEYS.CARD_SKIN, skin);
+      applyCardSkinStyles();
+    }
+
+    function resolveCardSkinPalette() {
+      const active = cardSkin === 'sync'
+        ? (appTheme === 'neon' ? 'obsidian' : appTheme === 'neumorph' ? 'platinum' : 'crimson')
+        : cardSkin;
+
+      if (active === 'obsidian') {
+        return {
+          bg: 'linear-gradient(135deg, #070913 0%, #131b36 55%, #2d0b1e 100%)',
+          c1: '#070913',
+          c2: '#2d0b1e'
+        };
+      }
+      if (active === 'platinum') {
+        return {
+          bg: 'linear-gradient(135deg, #1e293b 0%, #334155 55%, #0f172a 100%)',
+          c1: '#1e293b',
+          c2: '#0f172a'
+        };
+      }
+      return {
+        bg: 'linear-gradient(135deg, #e11d48 0%, #be123c 55%, #881337 100%)',
+        c1: '#e11d48',
+        c2: '#881337'
+      };
+    }
+
+    function applyCardSkinStyles() {
+      document.querySelectorAll('.card-skin-btn').forEach(btn => {
+        const active = btn.dataset.skin === cardSkin;
+        if (active) {
+          btn.style.background = 'var(--accent)';
+          btn.style.color = '#ffffff';
+        } else {
+          btn.style.background = 'var(--surface-strong)';
+          btn.style.color = 'var(--text-primary)';
+        }
+      });
+
+      const front = document.getElementById('card-front-face');
+      const pal = resolveCardSkinPalette();
+      front.style.background = pal.bg;
+      front.style.color = '#ffffff';
+    }
+
+    function flipDigitalCard() {
+      isCardFlipped = !isCardFlipped;
+      const inner = document.getElementById('digital-card-inner');
+      const label = document.getElementById('card-side-label');
+      if (isCardFlipped) {
+        inner.classList.add('rotate-y-180');
+        label.textContent = 'Belakang';
+      } else {
+        inner.classList.remove('rotate-y-180');
+        label.textContent = 'Depan';
+      }
+    }
+
+    function generateQRMatrix(seed) {
+      const modules = 21;
+      let hash = 2166136261;
+      for (let i = 0; i < seed.length; i++) {
+        hash ^= seed.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+
+      const grid = Array.from({ length: modules }, () => Array(modules).fill(0));
+      const placeFinder = (sr, sc) => {
+        for (let r = 0; r < 7; r++) {
+          for (let c = 0; c < 7; c++) {
+            const isBorder = r === 0 || r === 6 || c === 0 || c === 6;
+            const isCore = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+            grid[sr + r][sc + c] = (isBorder || isCore) ? 1 : 0;
+          }
+        }
+      };
+
+      placeFinder(0, 0);
+      placeFinder(0, modules - 7);
+      placeFinder(modules - 7, 0);
+
+      for (let r = 0; r < modules; r++) {
+        for (let c = 0; c < modules; c++) {
+          if ((r < 8 && c < 8) || (r < 8 && c >= modules - 8) || (r >= modules - 8 && c < 8)) continue;
+          const bit = ((hash >>> ((r * 7 + c * 13) % 24)) ^ (r * 31 + c * 17)) & 1;
+          grid[r][c] = bit;
+        }
+      }
+      return grid;
+    }
+
+    function buildDeterministicQRSVG(seed) {
+      const grid = generateQRMatrix(seed);
+      const modules = grid.length;
+      let rects = '';
+      for (let r = 0; r < modules; r++) {
+        for (let c = 0; c < modules; c++) {
+          if (grid[r][c] === 1) {
+            rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#0f172a"/>`;
+          }
+        }
+      }
+      return `<svg viewBox="0 0 ${modules} ${modules}" class="w-full h-full block" shape-rendering="crispEdges"><rect width="${modules}" height="${modules}" fill="#ffffff"/>${rects}</svg>`;
+    }
+
+    function renderDigitalCard() {
+      const donor = donors.find(d => d.id === selectedDonorId) || donors[0];
+      if (!donor) return;
+
+      applyCardSkinStyles();
+      const elig = calculateEligibility(donor.lastDonorDate);
+      const age = calculateAge(donor.dob);
+      const rules = TRANSFUSION_RULES[donor.bloodType] || TRANSFUSION_RULES['O+'];
+
+      document.getElementById('card-blood-type').textContent = donor.bloodType;
+      document.getElementById('card-donor-id').textContent = donor.id;
+      document.getElementById('card-donor-name').textContent = donor.name;
+      document.getElementById('card-issued').textContent = formatDateID(donor.registeredAt);
+      document.getElementById('card-city').textContent = donor.city;
+      document.getElementById('card-eligibility-badge').textContent = elig.label;
+
+      document.getElementById('card-qr-svg-wrap').innerHTML = buildDeterministicQRSVG(`${donor.id}|${donor.bloodType}|${donor.nik}`);
+
+      document.getElementById('card-back-blood').textContent = donor.bloodType;
+      document.getElementById('card-can-donate-to').textContent = rules.rbcTo.join(', ');
+      document.getElementById('card-can-receive-from').textContent = rules.rbcFrom.join(', ');
+      const count = donor.donationCount || 0;
+      document.getElementById('card-back-impact').textContent = `${count} Kantong (${count * 3} Nyawa Terselamatkan)`;
+      document.getElementById('card-back-phone').textContent = donor.phone;
+
+      document.getElementById('detail-id').textContent = donor.id;
+      document.getElementById('detail-nik').textContent = donor.nik.replace(/(\d{6})(\d{6})(\d{4})/, '$1-$2-$3');
+      document.getElementById('detail-biometric').textContent = `${donor.weight} kg / ${age} thn (${donor.gender})`;
+      document.getElementById('detail-count').textContent = `${count} Kantong Terdonor`;
+      document.getElementById('detail-next-date').textContent = elig.nextStr;
+
+      document.getElementById('info-blood-label').textContent = donor.bloodType;
+      document.getElementById('info-blood-desc').textContent = rules.desc;
+    }
+
+    function copyCurrentDonorId() {
+      const donor = donors.find(d => d.id === selectedDonorId) || donors[0];
+      if (donor) copyTextFallback(donor.id, `ID Pendonor ${donor.id} Disalin`);
+    }
+
+    function recordDonationToday() {
+      const donor = donors.find(d => d.id === selectedDonorId);
+      if (!donor) return;
+      const todayStr = new Date().toISOString().split('T')[0];
+      donor.lastDonorDate = todayStr;
+      donor.donationCount = (donor.donationCount || 0) + 1;
+      saveState();
+      refreshAll();
+      showToast('Donasi Dicatat', `Kontribusi hari ini (${formatDateID(todayStr)}) ditambahkan ke kartu Anda.`);
+    }
+
+    function downloadCardAsPNG() {
+      const donor = donors.find(d => d.id === selectedDonorId) || donors[0];
+      if (!donor) return;
+
+      const canvas = document.getElementById('hd-export-canvas');
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width;
+      const H = canvas.height;
+      const pal = resolveCardSkinPalette();
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.beginPath();
+      ctx.roundRect(0, 0, W, H, 36);
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, pal.c1);
+      grad.addColorStop(1, pal.c2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Medical cross watermark
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.fillRect(W - 220, H - 320, 80, 260);
+      ctx.fillRect(W - 310, H - 230, 260, 80);
+
+      // Header
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 40px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('NadiDonor', 56, 86);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('KARTU IDENTITAS PENDONOR DARAH DIGITAL', 56, 118);
+
+      // Blood Box
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(W - 200, 48, 144, 118, 22);
+      ctx.fill();
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = '800 15px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('GOL. DARAH', W - 128, 80);
+
+      ctx.fillStyle = '#e11d48';
+      ctx.font = '800 56px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(donor.bloodType, W - 128, 144);
+      ctx.textAlign = 'left';
+
+      // ID & Name
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('ID REGISTRASI PENDONOR', 56, 224);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 28px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(donor.id, 56, 262);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('NAMA LENGKAP PENDONOR', 56, 328);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 42px "Plus Jakarta Sans", sans-serif';
+      const dispName = donor.name.length > 26 ? donor.name.slice(0, 25) + '...' : donor.name;
+      ctx.fillText(dispName, 56, 380);
+
+      // Deterministic QR Matrix drawn directly onto canvas
+      const matrix = generateQRMatrix(`${donor.id}|${donor.bloodType}|${donor.nik}`);
+      const qrBoxSize = 188;
+      const qrX = W - 244;
+      const qrY = 234;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(qrX, qrY, qrBoxSize, qrBoxSize, 20);
+      ctx.fill();
+
+      const pad = 14;
+      const cell = (qrBoxSize - pad * 2) / matrix.length;
+      ctx.fillStyle = '#0f172a';
+      for (let r = 0; r < matrix.length; r++) {
+        for (let c = 0; c < matrix.length; c++) {
+          if (matrix[r][c] === 1) {
+            ctx.fillRect(Math.floor(qrX + pad + c * cell), Math.floor(qrY + pad + r * cell), Math.ceil(cell), Math.ceil(cell));
+          }
+        }
+      }
+
+      // Divider & Footer
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(56, 474);
+      ctx.lineTo(W - 56, 474);
+      ctx.stroke();
+
+      const elig = calculateEligibility(donor.lastDonorDate);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.font = '700 16px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('TANGGAL TERBIT', 56, 516);
+      ctx.fillText('KOTA DOMISILI', 340, 516);
+      ctx.fillText('STATUS KELAYAKAN', 660, 516);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 24px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(formatDateID(donor.registeredAt), 56, 554);
+      ctx.fillText(donor.city, 340, 554);
+      ctx.fillText(elig.label, 660, 554);
+
+      const link = document.createElement('a');
+      link.download = `Kartu-NadiDonor-${donor.id}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+
+      showToast('Kartu PNG Diunduh', `File Kartu-NadiDonor-${donor.id}.png siap digunakan.`);
+    }
+
+    // =========================================================================
+    // VIEW 5: DIREKTORI UTD, BOOKING JADWAL & PEMERIKSA TRANSFUSI
+    // =========================================================================
+    function renderUtdDirectory() {
+      const grid = document.getElementById('utd-directory-grid');
+      grid.innerHTML = UTD_LIST.map(utd => `
+        <article class="surface-card rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${utd.status === 'ok' ? 'pill-ok' : 'pill-warn'}">${utd.queue}</span>
+              <span class="text-xs font-extrabold tabular-nums" style="color: var(--accent-alt);">${utd.distance}</span>
+            </div>
+            <h2 class="text-sm sm:text-base font-extrabold mt-2.5">${utd.name}</h2>
+            <p class="text-xs mt-1" style="color: var(--text-secondary);">${utd.address}</p>
+            <div class="mt-3 surface-inset rounded-2xl p-3 text-xs space-y-1">
+              <div class="flex justify-between gap-2">
+                <span style="color: var(--text-muted);">Jam Operasional:</span>
+                <span class="font-bold text-right">${utd.hours}</span>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span style="color: var(--text-muted);">Telepon:</span>
+                <span class="font-bold tabular-nums">${utd.phone}</span>
+              </div>
+            </div>
+          </div>
+          <button type="button" onclick="openBookingModal('${utd.id}')" class="w-full py-2.5 px-4 rounded-xl text-xs font-extrabold btn-cta">
+            Booking Jadwal Donor
+          </button>
+        </article>
+      `).join('');
+
+      renderBookingTickets();
+    }
+
+    function openBookingModal(utdId) {
+      const utd = UTD_LIST.find(u => u.id === utdId);
+      if (!utd) return;
+      document.getElementById('booking-utd-id').value = utd.id;
+      document.getElementById('booking-utd-subtitle').textContent = `${utd.name} • ${utd.address}`;
+
+      const sel = document.getElementById('booking-donor-select');
+      sel.innerHTML = donors.map(d => `<option value="${d.id}">${d.name} (${d.bloodType} • ${d.id})</option>`).join('');
+
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      document.getElementById('booking-date').value = tomorrow.toISOString().split('T')[0];
+
+      const modal = document.getElementById('booking-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeBookingModal() {
+      const modal = document.getElementById('booking-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    document.getElementById('booking-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const utd = UTD_LIST.find(u => u.id === document.getElementById('booking-utd-id').value);
+      const donor = donors.find(d => d.id === document.getElementById('booking-donor-select').value);
+      if (!utd || !donor) return;
+
+      const ticket = {
+        code: `BKG-${Math.floor(10000 + Math.random() * 89999)}`,
+        utdName: utd.name,
+        donorName: donor.name,
+        donorBlood: donor.bloodType,
+        date: document.getElementById('booking-date').value,
+        slot: document.getElementById('booking-slot').value,
+        type: document.getElementById('booking-type').value
+      };
+
+      bookings.unshift(ticket);
+      saveState();
+      renderBookingTickets();
+      closeBookingModal();
+      showToast('Booking Jadwal Berhasil', `Kode Booking ${ticket.code} telah diterbitkan.`);
+    });
+
+    function renderBookingTickets() {
+      const list = document.getElementById('booking-tickets-list');
+      document.getElementById('booking-badge').textContent = `${bookings.length} Tiket`;
+
+      if (bookings.length === 0) {
+        list.innerHTML = `<div class="col-span-full surface-inset rounded-2xl p-5 text-center text-xs" style="color: var(--text-muted);">Belum ada tiket booking jadwal donor. Klik tombol Booking Jadwal Donor pada UTD di atas.</div>`;
+        return;
+      }
+
+      list.innerHTML = bookings.map(b => `
+        <div class="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-extrabold px-2 py-0.5 rounded-md text-white tabular-nums" style="background: var(--accent);">${b.code}</span>
+              <span class="text-xs font-extrabold tabular-nums">${b.donorBlood}</span>
+            </div>
+            <p class="text-xs sm:text-sm font-extrabold mt-1 truncate">${b.utdName}</p>
+            <p class="text-[11px] mt-0.5" style="color: var(--text-secondary);">${b.donorName} • ${formatDateID(b.date)} (${b.slot})</p>
+          </div>
+          <button type="button" onclick="copyTextFallback('${b.code}', 'Kode Booking Disalin')" class="px-3 py-2 rounded-xl text-xs font-extrabold btn-tactile shrink-0">
+            Salin
+          </button>
+        </div>
+      `).join('');
+    }
+
+    function renderCompatibilityChecker() {
+      const grid = document.getElementById('compat-patient-grid');
+      grid.innerHTML = BLOOD_TYPES.map(bt => {
+        const active = bt === selectedPatientBlood;
+        return `
+          <button type="button" onclick="selectPatientBlood('${bt}')" class="py-2 rounded-xl text-xs sm:text-sm font-extrabold tabular-nums transition min-h-[44px] ${active ? 'btn-cta' : 'btn-tactile'}">
+            ${bt}
+          </button>
+        `;
+      }).join('');
+
+      const info = TRANSFUSION_RULES[selectedPatientBlood];
+      document.getElementById('compat-selected-badge').textContent = selectedPatientBlood;
+      document.getElementById('compat-rbc-list').innerHTML = info.rbcFrom.map(x => `<span class="px-2 py-0.5 rounded text-xs font-extrabold surface-inset tabular-nums">${x}</span>`).join('');
+      document.getElementById('compat-plasma-list').innerHTML = info.plasmaFrom.map(x => `<span class="px-2 py-0.5 rounded text-xs font-extrabold surface-inset tabular-nums">${x}</span>`).join('');
+      document.getElementById('compat-explanation').textContent = info.desc;
+    }
+
+    function selectPatientBlood(bt) {
+      selectedPatientBlood = bt;
+      renderCompatibilityChecker();
+    }
+
+    function runMedicalCalculator() {
+      const age = parseFloat(document.getElementById('calc-age').value) || 0;
+      const weight = parseFloat(document.getElementById('calc-weight').value) || 0;
+      const hb = parseFloat(document.getElementById('calc-hb').value) || 0;
+      const sys = parseFloat(document.getElementById('calc-sys').value) || 0;
+      const dia = parseFloat(document.getElementById('calc-dia').value) || 0;
+      const days = parseFloat(document.getElementById('calc-days').value) || 0;
+
+      const checks = [
+        { label: 'Usia (17-65 tahun)', ok: age >= 17 && age <= 65, val: `${age} thn` },
+        { label: 'Berat Badan (>= 45 kg)', ok: weight >= 45, val: `${weight} kg` },
+        { label: 'Hemoglobin (12.5-17.0 g/dL)', ok: hb >= 12.5 && hb <= 17.0, val: `${hb} g/dL` },
+        { label: 'Tekanan Darah (100-160 / 60-100)', ok: sys >= 100 && sys <= 160 && dia >= 60 && dia <= 100, val: `${sys}/${dia} mmHg` },
+        { label: 'Interval Donor (>= 60 hari)', ok: days >= 60, val: `${days} hari` }
+      ];
+
+      const passed = checks.every(c => c.ok);
+      document.getElementById('calc-output-box').innerHTML = `
+        <div class="flex items-center justify-between pb-2 border-b" style="border-color: var(--border-control);">
+          <span class="text-xs font-extrabold uppercase">Status Kelayakan</span>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold ${passed ? 'pill-ok' : 'pill-crit'}">
+            ${passed ? 'LAYAK DONOR' : 'BELUM MEMENUHI SYARAT'}
+          </span>
+        </div>
+        <div class="space-y-1.5 text-xs pt-1">
+          ${checks.map(c => `
+            <div class="flex justify-between">
+              <span style="color: var(--text-secondary);">${c.label}</span>
+              <span class="font-extrabold tabular-nums ${c.ok ? 'text-emerald-500' : ''}" style="${!c.ok ? 'color: var(--accent);' : ''}">
+                ${c.val} ${c.ok ? '✓' : '✕'}
+              </span>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // REFRESH & BOOTSTRAP
+    // =========================================================================
+    function refreshAll() {
+      const openCount = requests.filter(r => r.bagsFulfilled < r.bagsNeeded).length;
+      document.getElementById('desk-badge-count').textContent = openCount;
+      document.getElementById('mob-badge-count').textContent = openCount;
+      document.getElementById('stat-donor-count').textContent = donors.length;
+
+      renderStockStrip();
+      renderBursaFeed();
+      populateCardDonorSelector();
+      renderDigitalCard();
+      renderUtdDirectory();
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      setAppTheme(appTheme);
+      setUrgencyFilter('ALL');
+      initRegisterForm();
+      initRequestForm();
+      refreshAll();
+      switchTab('bursa');
+    });
+  </script>
+</body>
+</html>

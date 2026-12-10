@@ -1,0 +1,104 @@
+export type ThemeMode = 'glass' | 'neon' | 'neumorph';
+export type CardSkin = 'sync' | 'crimson' | 'obsidian' | 'platinum';
+export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd';
+
+export type BloodType = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
+export type AboGroup = 'A' | 'B' | 'AB' | 'O';
+export type RhFactor = '+' | '-';
+export type BloodComponent = 'PRC' | 'WB' | 'TC' | 'FFP' | 'Cryo';
+export type UrgencyLevel = 'cito' | 'mendesak' | 'terjadwal';
+
+export interface DonationRecord {
+  id: string;
+  date: string;
+  location: string;
+  component: BloodComponent | 'Whole Blood';
+  bags: number;
+  note?: string;
+}
+
+export interface Donor {
+  id: string;
+  name: string;
+  nik: string;
+  dob: string;
+  gender: 'Laki-laki' | 'Perempuan';
+  weight: number;
+  bloodType: BloodType;
+  phone: string;
+  city: string;
+  lastDonorDate: string;
+  donationCount: number;
+  registeredAt: string;
+  donations?: DonationRecord[];
+}
+
+export interface DonorPledge {
+  id: string;
+  donorName: string;
+  donorBlood: BloodType;
+  donorPhone: string;
+  createdAt: string;
+}
+
+export interface BloodRequest {
+  id: string;
+  patientName: string;
+  patientAge: number;
+  diagnosis: string;
+  hospital: string;
+  ward: string;
+  city: string;
+  mrn: string;
+  doctor: string;
+  bloodType: BloodType;
+  component: BloodComponent;
+  bagsNeeded: number;
+  bagsFulfilled: number;
+  urgency: UrgencyLevel;
+  contactName: string;
+  contactPhone: string;
+  notes: string;
+  timeLabel: string;
+  createdAt?: string;
+  pledges?: DonorPledge[];
+}
+
+export interface BloodStockItem {
+  type: BloodType;
+  bags: number;
+  target: number;
+}
+
+export interface UtdLocation {
+  id: string;
+  name: string;
+  city: string;
+  address: string;
+  hours: string;
+  distance: string;
+  queue: string;
+  status: 'ok' | 'warn';
+  phone: string;
+  services: string[];
+}
+
+export interface BookingTicket {
+  code: string;
+  utdId: string;
+  utdName: string;
+  donorId: string;
+  donorName: string;
+  donorBlood: BloodType;
+  date: string;
+  slot: string;
+  type: string;
+  status?: 'Terjadwal' | 'Dibatalkan';
+}
+
+export interface ToastMessage {
+  id: string;
+  title: string;
+  message: string;
+  isError?: boolean;
+}

@@ -1,0 +1,425 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --breakpoint-desk: 960px;
+}
+
+/* Register color custom properties so browsers natively interpolate theme color tokens */
+@property --bg-canvas { syntax: '<color>'; inherits: true; initial-value: #f3f6fb; }
+@property --surface { syntax: '<color>'; inherits: true; initial-value: rgba(255, 255, 255, 0.76); }
+@property --surface-strong { syntax: '<color>'; inherits: true; initial-value: rgba(255, 255, 255, 0.92); }
+@property --surface-inset { syntax: '<color>'; inherits: true; initial-value: rgba(241, 245, 249, 0.85); }
+@property --border-hairline { syntax: '<color>'; inherits: true; initial-value: rgba(255, 255, 255, 0.9); }
+@property --border-control { syntax: '<color>'; inherits: true; initial-value: rgba(148, 163, 184, 0.3); }
+@property --text-primary { syntax: '<color>'; inherits: true; initial-value: #0f172a; }
+@property --text-secondary { syntax: '<color>'; inherits: true; initial-value: #475569; }
+@property --text-muted { syntax: '<color>'; inherits: true; initial-value: #64748b; }
+@property --accent { syntax: '<color>'; inherits: true; initial-value: #e11d48; }
+@property --accent-hover { syntax: '<color>'; inherits: true; initial-value: #be123c; }
+@property --accent-soft { syntax: '<color>'; inherits: true; initial-value: rgba(225, 29, 72, 0.11); }
+@property --accent-alt { syntax: '<color>'; inherits: true; initial-value: #0284c7; }
+@property --ok-bg { syntax: '<color>'; inherits: true; initial-value: rgba(16, 185, 129, 0.14); }
+@property --ok-text { syntax: '<color>'; inherits: true; initial-value: #047857; }
+@property --warn-bg { syntax: '<color>'; inherits: true; initial-value: rgba(245, 158, 11, 0.16); }
+@property --warn-text { syntax: '<color>'; inherits: true; initial-value: #b45309; }
+@property --crit-bg { syntax: '<color>'; inherits: true; initial-value: rgba(225, 29, 72, 0.14); }
+@property --crit-text { syntax: '<color>'; inherits: true; initial-value: #be123c; }
+
+/* =========================================================================
+   DESIGN TOKENS: GLASSMORPHISM, DARK NEON, NEUMORPHISM
+   ========================================================================= */
+:root,
+:root[data-theme="glass"] {
+  --bg-canvas: #f3f6fb;
+  --surface: rgba(255, 255, 255, 0.76);
+  --surface-strong: rgba(255, 255, 255, 0.92);
+  --surface-inset: rgba(241, 245, 249, 0.85);
+  --border-hairline: rgba(255, 255, 255, 0.9);
+  --border-control: rgba(148, 163, 184, 0.3);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #e11d48;
+  --accent-hover: #be123c;
+  --accent-soft: rgba(225, 29, 72, 0.11);
+  --accent-alt: #0284c7;
+  --shadow-outset: 0 10px 28px -6px rgba(15, 23, 42, 0.08), inset 0 1px 0 0 rgba(255, 255, 255, 0.95);
+  --shadow-inset: inset 0 2px 5px rgba(15, 23, 42, 0.05);
+  --shadow-cta: 0 8px 20px -4px rgba(225, 29, 72, 0.36);
+  --blur-glass: blur(18px) saturate(160%);
+  --focus-ring: 0 0 0 3px rgba(225, 29, 72, 0.18);
+  --ok-bg: rgba(16, 185, 129, 0.14);
+  --ok-text: #047857;
+  --warn-bg: rgba(245, 158, 11, 0.16);
+  --warn-text: #b45309;
+  --crit-bg: rgba(225, 29, 72, 0.14);
+  --crit-text: #be123c;
+}
+
+:root[data-theme="neon"] {
+  --bg-canvas: #070913;
+  --surface: rgba(15, 20, 40, 0.86);
+  --surface-strong: rgba(20, 27, 52, 0.95);
+  --surface-inset: rgba(9, 12, 26, 0.92);
+  --border-hairline: rgba(0, 240, 255, 0.24);
+  --border-control: rgba(255, 42, 109, 0.34);
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent: #ff2a6d;
+  --accent-hover: #ff4782;
+  --accent-soft: rgba(255, 42, 109, 0.16);
+  --accent-alt: #00f0ff;
+  --shadow-outset: 0 12px 32px -4px rgba(0, 0, 0, 0.70), 0 0 18px -6px rgba(0, 240, 255, 0.18);
+  --shadow-inset: inset 0 2px 6px rgba(0, 0, 0, 0.70);
+  --shadow-cta: 0 0 22px rgba(255, 42, 109, 0.55), 0 4px 14px rgba(0, 0, 0, 0.55);
+  --blur-glass: blur(14px);
+  --focus-ring: 0 0 0 3px rgba(0, 240, 255, 0.30);
+  --ok-bg: rgba(16, 185, 129, 0.18);
+  --ok-text: #34d399;
+  --warn-bg: rgba(245, 158, 11, 0.18);
+  --warn-text: #fbbf24;
+  --crit-bg: rgba(255, 42, 109, 0.22);
+  --crit-text: #ff759f;
+}
+
+:root[data-theme="neumorph"] {
+  --bg-canvas: #e6ebf2;
+  --surface: #e6ebf2;
+  --surface-strong: #ebeff6;
+  --surface-inset: #e0e5ed;
+  --border-hairline: rgba(255, 255, 255, 0.62);
+  --border-control: rgba(163, 177, 198, 0.24);
+  --text-primary: #1e293b;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #d91c48;
+  --accent-hover: #b8153b;
+  --accent-soft: rgba(217, 28, 72, 0.10);
+  --accent-alt: #0284c7;
+  --shadow-outset: 8px 8px 18px #c4cbd4, -8px -8px 18px #ffffff;
+  --shadow-inset: inset 5px 5px 10px #c4cbd4, inset -5px -5px 10px #ffffff;
+  --shadow-cta: 5px 5px 12px #c2c8d1, -5px -5px 12px #ffffff;
+  --blur-glass: none;
+  --focus-ring: 0 0 0 3px rgba(217, 28, 72, 0.20);
+  --ok-bg: rgba(16, 185, 129, 0.14);
+  --ok-text: #047857;
+  --warn-bg: rgba(245, 158, 11, 0.16);
+  --warn-text: #b45309;
+  --crit-bg: rgba(217, 28, 72, 0.14);
+  --crit-text: #be123c;
+}
+
+:root {
+  transition:
+    --bg-canvas 550ms cubic-bezier(0.22, 1, 0.36, 1),
+    --surface 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    --surface-strong 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    --surface-inset 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    --border-hairline 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    --border-control 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    --text-primary 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --text-secondary 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --text-muted 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --accent 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --accent-hover 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --accent-soft 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --accent-alt 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --ok-bg 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --ok-text 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --warn-bg 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --warn-text 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --crit-bg 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    --crit-text 450ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  position: relative;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  transition:
+    background-color 550ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 450ms cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-font-smoothing: antialiased;
+  padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Smooth crossfading ambient mesh layers for Glass and Neon themes */
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body::before {
+  background-image:
+    radial-gradient(circle at 10% 10%, rgba(225, 29, 72, 0.12), transparent 36%),
+    radial-gradient(circle at 90% 14%, rgba(14, 165, 233, 0.12), transparent 40%),
+    radial-gradient(circle at 50% 92%, rgba(244, 63, 94, 0.08), transparent 45%),
+    linear-gradient(145deg, #f8fafc 0%, #eef2f9 100%);
+  opacity: 0;
+}
+
+body::after {
+  background-image:
+    radial-gradient(circle at 14% 12%, rgba(255, 42, 109, 0.16), transparent 36%),
+    radial-gradient(circle at 86% 18%, rgba(0, 240, 255, 0.13), transparent 40%),
+    radial-gradient(circle at 50% 92%, rgba(255, 42, 109, 0.10), transparent 45%);
+  opacity: 0;
+}
+
+:root[data-theme="glass"] body::before {
+  opacity: 1;
+}
+
+:root[data-theme="neon"] body::after {
+  opacity: 1;
+}
+
+@media (min-width: 960px) {
+  body {
+    padding-bottom: 32px;
+  }
+}
+
+/* Synchronized global color glide during theme switches */
+html.theme-transitioning *,
+html.theme-transitioning *::before,
+html.theme-transitioning *::after {
+  transition:
+    background-color 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    fill 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 500ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.fluid-h1 {
+  font-size: clamp(1.2rem, 2.2vw, 1.55rem);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.fluid-h2 {
+  font-size: clamp(1.02rem, 1.6vw, 1.2rem);
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.surface-card {
+  background: var(--surface);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-outset);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 400ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.surface-inset {
+  background: var(--surface-inset);
+  border: 1px solid var(--border-control);
+  box-shadow: var(--shadow-inset);
+  transition:
+    background-color 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 450ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 400ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.field-control {
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  border: 1px solid var(--border-control);
+  box-shadow: var(--shadow-inset);
+  min-height: 44px;
+  transition:
+    background-color 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.field-control::placeholder {
+  color: var(--text-muted);
+  transition: color 400ms ease;
+}
+
+.field-control:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--shadow-inset), var(--focus-ring);
+}
+
+select.field-control option {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+:root[data-theme="neon"] select.field-control option {
+  background-color: #0f1428;
+  color: #f1f5f9;
+}
+
+.btn-cta {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: var(--shadow-cta);
+  min-height: 44px;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-cta:hover {
+  background: var(--accent-hover);
+  transform: translateY(-1px);
+}
+
+.btn-cta:active {
+  transform: translateY(0);
+}
+
+.btn-tactile {
+  background: var(--surface-strong);
+  color: var(--text-primary);
+  border: 1px solid var(--border-control);
+  box-shadow: var(--shadow-outset);
+  min-height: 44px;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-tactile:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+:root[data-theme="neumorph"] .btn-tactile:active {
+  box-shadow: var(--shadow-inset);
+}
+
+.pill-ok {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  transition: background-color 400ms ease, color 400ms ease;
+}
+
+.pill-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  transition: background-color 400ms ease, color 400ms ease;
+}
+
+.pill-crit {
+  background: var(--crit-bg);
+  color: var(--crit-text);
+  transition: background-color 400ms ease, color 400ms ease;
+}
+
+@keyframes pulseHighlight {
+  0% {
+    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 12px rgba(225, 29, 72, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0);
+  }
+}
+
+.newly-created-highlight {
+  border-color: var(--accent) !important;
+  animation: pulseHighlight 1.6s ease-out 2;
+}
+
+/* 3D Flip Digital ID Card */
+.perspective-1200 {
+  perspective: 1200px;
+}
+
+.transform-style-3d {
+  transform-style: preserve-3d;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+.mobile-bottom-nav {
+  padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transform-style-3d,
+  .surface-card,
+  .btn-cta,
+  .btn-tactile {
+    transition: none;
+  }
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #printable-card-area,
+  #printable-card-area * {
+    visibility: visible;
+  }
+  #printable-card-area {
+    position: fixed;
+    left: 50%;
+    top: 18mm;
+    transform: translateX(-50%);
+    width: 85.6mm;
+  }
+}

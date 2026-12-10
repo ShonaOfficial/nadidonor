@@ -1,0 +1,535 @@
+import React, { useMemo, useState } from 'react';
+import { TRANSFUSION_RULES } from '../data/constants';
+import type { CardSkin, Donor, ThemeMode } from '../types/nadidonor';
+import {
+  calculateAge,
+  calculateEligibility,
+  exportDigitalCardPNG,
+  formatDateID,
+  generateQRMatrix,
+  getDonorMilestone,
+  resolveCardSkinPalette,
+} from '../utils/medical';
+
+interface KartuViewProps {
+  donors: Donor[];
+  selectedDonorId: string;
+  onSelectDonor: (id: string) => void;
+  cardSkin: CardSkin;
+  onSetCardSkin: (skin: CardSkin) => void;
+  appTheme: ThemeMode;
+  onRecordDonationToday: (donorId: string, location?: string, note?: string) => void;
+  onCopyText: (text: string, title: string) => void;
+  onOpenQrVerify: (donor: Donor) => void;
+  onShowToast: (title: string, message: string, isError?: boolean) => void;
+}
+
+const SKIN_OPTIONS: { id: CardSkin; label: string }[] = [
+  { id: 'sync', label: 'Ikuti Tema' },
+  { id: 'crimson', label: 'Crimson Royal' },
+  { id: 'obsidian', label: 'Obsidian Neon' },
+  { id: 'platinum', label: 'Platinum Soft' },
+];
+
+export const KartuView: React.FC<KartuViewProps> = ({
+  donors,
+  selectedDonorId,
+  onSelectDonor,
+  cardSkin,
+  onSetCardSkin,
+  appTheme,
+  onRecordDonationToday,
+  onCopyText,
+  onOpenQrVerify,
+  onShowToast,
+}) => {
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [customLocation, setCustomLocation] = useState('UTD PMI Kabupaten Landak');
+  const [customNote, setCustomNote] = useState('');
+  const [showLogForm, setShowLogForm] = useState(false);
+
+  const donor = useMemo(
+    () => donors.find((d) => d.id === selectedDonorId) || donors[0],
+    [donors, selectedDonorId]
+  );
+
+  const qrMatrix = useMemo(() => {
+    if (!donor) return [];
+    return generateQRMatrix(`${donor.id}|${donor.bloodType}|${donor.nik}`);
+  }, [donor]);
+
+  if (!donor) return null;
+
+  const elig = calculateEligibility(donor.lastDonorDate);
+  const age = calculateAge(donor.dob);
+  const rules = TRANSFUSION_RULES[donor.bloodType] || TRANSFUSION_RULES['O+'];
+  const pal = resolveCardSkinPalette(cardSkin, appTheme);
+  const count = donor.donationCount || 0;
+  const milestone = getDonorMilestone(count);
+  const history = donor.donations || [];
+
+  const handleDownloadPNG = () => {
+    exportDigitalCardPNG(donor, cardSkin, appTheme);
+    onShowToast('Kartu PNG Diunduh', `File Kartu-NadiDonor-${donor.id}.png siap digunakan.`);
+  };
+
+  const handleLogSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onRecordDonationToday(donor.id, customLocation.trim() || 'UTD PMI', customNote.trim() || 'Donor sukarela terverifikasi');
+    setCustomNote('');
+    setShowLogForm(false);
+  };
+
+  return (
+    <section className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="fluid-h1 font-extrabold">Kartu Donor Digital Interaktif</h1>
+          <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+            Klik kartu untuk membalik 3D, pilih gaya kartu, verifikasi QR, atau unduh file PNG resolusi tinggi.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="text-xs font-bold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+            Pendonor:
+          </label>
+          <select
+            value={donor.id}
+            onChange={(e) => onSelectDonor(e.target.value)}
+            className="rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold field-control max-w-xs"
+          >
+            {donors.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name} ({d.bloodType})
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 desk:grid-cols-12 gap-5 items-start">
+        {/* 3D Card Stage (7 cols on desktop) */}
+        <div className="desk:col-span-7 surface-card rounded-3xl p-4 sm:p-7 flex flex-col items-center">
+          {/* Card Finish Selector & Flip Button */}
+          <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-bold mr-1" style={{ color: 'var(--text-muted)' }}>
+                Gaya:
+              </span>
+              {SKIN_OPTIONS.map((opt) => {
+                const active = cardSkin === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onSetCardSkin(opt.id)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px] whitespace-nowrap"
+                    style={
+                      active
+                        ? { background: 'var(--accent)', color: '#ffffff', borderColor: 'var(--accent)' }
+                        : undefined
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsFlipped((f) => !f)}
+              className="px-3 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px] flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <svg
+                className="w-3.5 h-3.5"
+                style={{ color: 'var(--accent)' }}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                />
+              </svg>
+              <span>Balik ({isFlipped ? 'Belakang' : 'Depan'})</span>
+            </button>
+          </div>
+
+          {/* 3D Flippable ID Card */}
+          <div
+            id="printable-card-area"
+            className="w-full max-w-[460px] perspective-1200 cursor-pointer select-none"
+            onClick={() => setIsFlipped((f) => !f)}
+            title="Klik kartu untuk membalik"
+          >
+            <div
+              className={`relative w-full aspect-[1.586/1] transform-style-3d ${
+                isFlipped ? 'rotate-y-180' : ''
+              }`}
+            >
+              {/* FRONT FACE */}
+              <div className="absolute inset-0 backface-hidden rounded-2xl p-4 sm:p-6 flex flex-col justify-between overflow-hidden shadow-2xl border border-white/25 text-white">
+                {/* Stacked crossfading card skin gradient layers for silky-smooth skin/theme transitions */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
+                  style={{
+                    background: 'linear-gradient(135deg, #e11d48 0%, #be123c 55%, #881337 100%)',
+                    opacity: pal.label === 'Crimson Royal' ? 1 : 0,
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
+                  style={{
+                    background: 'linear-gradient(135deg, #070913 0%, #131b36 55%, #2d0b1e 100%)',
+                    opacity: pal.label === 'Obsidian Neon' ? 1 : 0,
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
+                  style={{
+                    background: 'linear-gradient(135deg, #1e293b 0%, #334155 55%, #0f172a 100%)',
+                    opacity: pal.label === 'Platinum Soft' ? 1 : 0,
+                  }}
+                />
+
+                <svg
+                  className="absolute -right-8 -bottom-8 w-44 h-44 opacity-10 pointer-events-none z-0"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <path d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7V2z" />
+                </svg>
+
+                {/* Top Header */}
+                <div className="flex items-start justify-between gap-3 relative z-10">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center">
+                      <svg className="w-4 h-4 sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 2.25c-.45 0-.87.22-1.13.59C9.18 5.24 5.25 11.12 5.25 15a6.75 6.75 0 0013.5 0c0-3.88-3.93-9.76-5.62-12.16a1.38 1.38 0 00-1.13-.59z" />
+                      </svg>
+                    </div>
+                    <div>
+                      <span className="text-sm sm:text-base font-extrabold tracking-tight block leading-none">
+                        NadiDonor
+                      </span>
+                      <span className="text-[9px] sm:text-[10px] uppercase tracking-widest opacity-80 font-bold block mt-1">
+                        Kartu Pendonor Digital
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Holographic Seal & Blood Badge */}
+                  <div className="flex items-center gap-2">
+                    <div className="hidden sm:flex flex-col items-center justify-center w-9 h-9 rounded-full bg-gradient-to-tr from-amber-200/40 via-cyan-200/40 to-rose-200/40 border border-white/40 text-[8px] font-extrabold tracking-tighter text-center leading-none">
+                      <span>VERIFIED</span>
+                      <span className="opacity-80 mt-0.5">PMI/ID</span>
+                    </div>
+                    <div className="bg-white text-slate-900 rounded-xl px-2.5 sm:px-3 py-1 sm:py-1.5 text-center shadow-md min-w-[60px]">
+                      <span className="text-[8px] sm:text-[9px] font-extrabold uppercase tracking-wider text-slate-500 block leading-none">
+                        Gol. Darah
+                      </span>
+                      <span className="text-xl sm:text-2xl font-extrabold text-rose-600 tabular-nums leading-tight block mt-0.5">
+                        {donor.bloodType}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Center Details + Deterministic SVG QR Code */}
+                <div className="flex items-end justify-between gap-3 my-auto relative z-10 pt-1">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-75 block">
+                      ID Registrasi Pendonor
+                    </span>
+                    <span className="text-xs sm:text-sm font-extrabold tracking-wider tabular-nums block">
+                      {donor.id}
+                    </span>
+
+                    <span className="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-75 block mt-1.5">
+                      Nama Lengkap
+                    </span>
+                    <h2 className="text-sm sm:text-xl font-extrabold tracking-tight truncate">{donor.name}</h2>
+                  </div>
+
+                  <div className="bg-white p-1.5 rounded-xl shadow-md shrink-0 w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center">
+                    <svg
+                      viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`}
+                      className="w-full h-full block"
+                      shapeRendering="crispEdges"
+                    >
+                      <rect width={qrMatrix.length} height={qrMatrix.length} fill="#ffffff" />
+                      {qrMatrix.map((row, r) =>
+                        row.map((cell, c) =>
+                          cell === 1 ? (
+                            <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#0f172a" />
+                          ) : null
+                        )
+                      )}
+                    </svg>
+                  </div>
+                </div>
+
+                {/* Bottom Row */}
+                <div className="pt-2 border-t border-white/20 flex items-center justify-between gap-2 text-[11px] sm:text-xs relative z-10">
+                  <div>
+                    <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Terbit</span>
+                    <span className="font-bold tabular-nums">{formatDateID(donor.registeredAt)}</span>
+                  </div>
+                  <div>
+                    <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Domisili</span>
+                    <span className="font-bold truncate max-w-[110px] block">{donor.city}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Kelayakan</span>
+                    <span className="inline-block px-2 py-0.5 rounded-md bg-white/20 font-extrabold text-[10px] sm:text-[11px] tabular-nums">
+                      {elig.label}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* BACK FACE */}
+              <div className="absolute inset-0 backface-hidden rotate-y-180 rounded-2xl p-4 sm:p-6 bg-slate-900 text-slate-100 border border-slate-700 shadow-2xl flex flex-col justify-between">
+                <div className="flex items-center justify-between border-b border-slate-700 pb-2">
+                  <div>
+                    <span className="text-[11px] sm:text-xs font-extrabold text-rose-400 tracking-wider">
+                      MATRIKS KOMPATIBILITAS TRANSFUSI
+                    </span>
+                    <p className="text-[9px] sm:text-[10px] text-slate-400">
+                      Standar Sel Darah Merah (PRC / Whole Blood)
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 font-extrabold text-xs sm:text-sm tabular-nums">
+                    {donor.bloodType}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 my-auto py-1.5">
+                  <div className="bg-slate-800/80 border border-slate-700 rounded-xl p-2.5">
+                    <span className="text-[9px] sm:text-[10px] font-bold uppercase text-emerald-400 block">
+                      Dapat Mendonor Ke:
+                    </span>
+                    <p className="text-xs sm:text-sm font-extrabold text-white mt-0.5 tabular-nums">
+                      {rules.rbcTo.join(', ')}
+                    </p>
+                  </div>
+                  <div className="bg-slate-800/80 border border-slate-700 rounded-xl p-2.5">
+                    <span className="text-[9px] sm:text-[10px] font-bold uppercase text-sky-400 block">
+                      Dapat Menerima Dari:
+                    </span>
+                    <p className="text-xs sm:text-sm font-extrabold text-white mt-0.5 tabular-nums">
+                      {rules.rbcFrom.join(', ')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-1 text-[10px] sm:text-[11px] text-slate-300 border-t border-slate-700 pt-2">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Kontribusi &amp; Dampak:</span>
+                    <strong className="text-emerald-400 tabular-nums">
+                      {count} Kantong ({count * 3} Nyawa Terselamatkan)
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Kontak Darurat / WA:</span>
+                    <strong className="text-white tabular-nums">{donor.phone}</strong>
+                  </div>
+                  <p className="text-[9px] text-slate-400 pt-0.5">
+                    Catatan Medis: Tunjukkan kode QR ini kepada petugas UTD PMI saat registrasi donor.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Action Buttons: Download HD PNG, Copy ID, Verify QR */}
+          <div className="w-full max-w-[460px] mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              onClick={handleDownloadPNG}
+              className="col-span-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold btn-cta flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                />
+              </svg>
+              <span>Unduh PNG (HD)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onCopyText(donor.id, `ID Pendonor ${donor.id} Disalin`)}
+              className="px-3.5 py-2.5 rounded-xl text-xs font-extrabold btn-tactile flex items-center justify-center whitespace-nowrap"
+            >
+              Salin ID
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenQrVerify(donor)}
+              className="px-3.5 py-2.5 rounded-xl text-xs font-extrabold btn-tactile flex items-center justify-center whitespace-nowrap"
+            >
+              Verifikasi QR
+            </button>
+          </div>
+        </div>
+
+        {/* Donor Clinical Profile, Milestone & Donation History (5 cols on desktop) */}
+        <div className="desk:col-span-5 space-y-4">
+          {/* Detail Klinis */}
+          <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-3.5">
+            <h2
+              className="text-xs font-extrabold uppercase tracking-wider pb-2 border-b"
+              style={{ color: 'var(--accent)', borderColor: 'var(--border-control)' }}
+            >
+              Detail Klinis Pemilik Kartu
+            </h2>
+            <dl className="space-y-2.5 text-xs sm:text-sm">
+              <div className="flex justify-between">
+                <dt style={{ color: 'var(--text-muted)' }}>ID Pendonor</dt>
+                <dd className="font-extrabold tabular-nums">{donor.id}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt style={{ color: 'var(--text-muted)' }}>NIK Terdaftar</dt>
+                <dd className="font-bold tabular-nums">
+                  {donor.nik.replace(/(\d{6})(\d{6})(\d{4})/, '$1-$2-$3')}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt style={{ color: 'var(--text-muted)' }}>Biometrik</dt>
+                <dd className="font-bold tabular-nums">
+                  {donor.weight} kg / {age ?? '-'} thn ({donor.gender})
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt style={{ color: 'var(--text-muted)' }}>Total Kontribusi</dt>
+                <dd className="font-extrabold tabular-nums" style={{ color: 'var(--accent)' }}>
+                  {count} Kantong ({count * 350} mL)
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt style={{ color: 'var(--text-muted)' }}>Jadwal Donor Berikutnya</dt>
+                <dd className="font-extrabold tabular-nums">{elig.nextStr}</dd>
+              </div>
+            </dl>
+
+            <div className="pt-3 border-t flex flex-col sm:flex-row gap-2" style={{ borderColor: 'var(--border-control)' }}>
+              <button
+                type="button"
+                onClick={() => setShowLogForm((v) => !v)}
+                className="flex-1 py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile"
+              >
+                {showLogForm ? 'Tutup Form Catat' : '+ Catat Donor Hari Ini'}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile"
+              >
+                Cetak Kartu
+              </button>
+            </div>
+
+            {showLogForm && (
+              <form onSubmit={handleLogSubmit} className="surface-inset rounded-2xl p-3.5 space-y-2.5">
+                <input
+                  type="text"
+                  value={customLocation}
+                  onChange={(e) => setCustomLocation(e.target.value)}
+                  placeholder="Lokasi UTD / RS"
+                  required
+                  className="w-full rounded-xl px-3 py-2 text-xs field-control"
+                />
+                <input
+                  type="text"
+                  value={customNote}
+                  onChange={(e) => setCustomNote(e.target.value)}
+                  placeholder="Catatan (opsional, mis. Donor rutin)"
+                  className="w-full rounded-xl px-3 py-2 text-xs field-control"
+                />
+                <button type="submit" className="w-full py-2 rounded-xl text-xs font-extrabold btn-cta">
+                  Simpan Log Donasi (+1 Kantong)
+                </button>
+              </form>
+            )}
+          </div>
+
+          {/* Milestone & Impact Progress */}
+          <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  Pencapaian Pendonor
+                </span>
+                <h3 className="text-sm font-extrabold">{milestone.title}</h3>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold pill-ok">
+                {milestone.tier}
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-slate-400/20 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{ width: `${milestone.progressPct}%`, background: 'var(--accent)' }}
+              />
+            </div>
+            <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+              {count} / {milestone.nextTarget} donasi menuju tingkat berikutnya · Estimasi{' '}
+              <strong>{count * 3} nyawa</strong> terbantu.
+            </p>
+          </div>
+
+          {/* Profil Kompatibilitas */}
+          <div className="surface-card rounded-3xl p-4 sm:p-5">
+            <h3 className="text-xs sm:text-sm font-extrabold mb-1.5">
+              Profil Kompatibilitas <span style={{ color: 'var(--accent)' }}>{donor.bloodType}</span>
+            </h3>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              {rules.desc}
+            </p>
+          </div>
+
+          {/* Riwayat Donasi */}
+          <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs sm:text-sm font-extrabold">Riwayat Donasi Terverifikasi</h3>
+              <span className="text-[11px] font-bold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                {history.length} Catatan
+              </span>
+            </div>
+            {history.length === 0 ? (
+              <p className="text-xs surface-inset rounded-2xl p-3.5 text-center" style={{ color: 'var(--text-muted)' }}>
+                Belum ada riwayat donasi tercatat. Gunakan tombol &ldquo;+ Catat Donor Hari Ini&rdquo; di atas.
+              </p>
+            ) : (
+              <ul className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {history.map((item) => (
+                  <li key={item.id} className="surface-inset rounded-2xl p-3 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold">{item.location}</span>
+                      <span className="font-bold tabular-nums" style={{ color: 'var(--accent)' }}>
+                        {formatDateID(item.date)}
+                      </span>
+                    </div>
+                    <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      {item.component} · {item.bags} Kantong{item.note ? ` — ${item.note}` : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
