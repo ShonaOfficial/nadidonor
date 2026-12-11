@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AuthModal } from './components/AuthModal';
 import { BursaView } from './components/BursaView';
-import { DaftarView } from './components/DaftarView';
+import { DaftarView, type BulkDonorItemInput } from './components/DaftarView';
 import { HeaderNav } from './components/HeaderNav';
 import { KartuView } from './components/KartuView';
 import {
@@ -346,14 +346,14 @@ export default function App() {
   // Handlers: Donors
   const handleRegisterDonor = async (
     payload: Omit<Donor, 'id' | 'registeredAt' | 'donations'>,
-    manualByAdmin = false
+    linkToMyAccount = false
   ) => {
     try {
       const resp = await fetch('/api/donors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ ...payload, manualByAdmin }),
+        body: JSON.stringify({ ...payload, linkToMyAccount }),
       });
       const data = (await resp.json()) as { donor?: Donor; user?: AuthUser; error?: string };
       if (!resp.ok || !data.donor) {
@@ -369,12 +369,49 @@ export default function App() {
       await refreshPlatformData();
       setSelectedDonorId(newDonor.id);
       showToast(
-        manualByAdmin ? 'Pendonor Manual Ditambahkan' : 'Kartu Digital Diterbitkan',
+        linkToMyAccount ? 'Kartu Digital Diterbitkan' : 'Pendonor Ditambahkan',
         `${newDonor.name} (${newDonor.id}) siap digunakan.`
       );
       switchTab('kartu');
     } catch {
       showToast('Koneksi Bermasalah', 'Gagal mendaftarkan pendonor.', true);
+    }
+  };
+
+  const handleBulkRegisterDonors = async (
+    entries: BulkDonorItemInput[],
+    defaultCity: string,
+    defaultBloodType: BloodType
+  ): Promise<boolean> => {
+    try {
+      const resp = await fetch('/api/donors/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          donors: entries,
+          defaultCity,
+          defaultBloodType,
+        }),
+      });
+      const data = (await resp.json()) as {
+        createdCount?: number;
+        skippedCount?: number;
+        error?: string;
+      };
+      if (!resp.ok || !data.createdCount) {
+        showToast('Gagal Impor Pendonor', data.error || 'Periksa kembali format daftar pendonor.', true);
+        return false;
+      }
+      await refreshPlatformData();
+      showToast(
+        'Impor Pendonor Berhasil',
+        `${data.createdCount} pendonor berhasil ditambahkan ke direktori${data.skippedCount ? ` (${data.skippedCount} baris dilewati)` : ''}.`
+      );
+      return true;
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal mengimpor pendonor ke server.', true);
+      return false;
     }
   };
 
@@ -634,6 +671,7 @@ export default function App() {
             currentUser={currentUser}
             donors={donors}
             onRegisterDonor={handleRegisterDonor}
+            onBulkRegisterDonors={handleBulkRegisterDonors}
             onSelectDonorCard={(id) => {
               setSelectedDonorId(id);
               switchTab('kartu');

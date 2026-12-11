@@ -1,12 +1,38 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BLOOD_TYPES } from '../constants/nadidonor';
 import type { AboGroup, AuthUser, BloodType, Donor, RhFactor, TabId } from '../types/nadidonor';
+import {
+  QUICK_CITIES,
+  normalizePhoneToken,
+  parseDonorImportText,
+  type ParsedDonorRow,
+} from '../utils/donorImport';
 import { calculateAge, calculateEligibility, formatDateID } from '../utils/medical';
+
+export interface SingleDonorRegisterInput {
+  donor: Omit<Donor, 'id' | 'registeredAt' | 'donations'>;
+  linkToMyAccount: boolean;
+}
+
+export interface BulkDonorItemInput {
+  name: string;
+  phone: string;
+  city: string;
+  bloodType: BloodType;
+}
 
 interface DaftarViewProps {
   currentUser: AuthUser | null;
   donors: Donor[];
-  onRegisterDonor: (donor: Omit<Donor, 'id' | 'registeredAt' | 'donations'>, manualByAdmin?: boolean) => void;
+  onRegisterDonor: (
+    donor: Omit<Donor, 'id' | 'registeredAt' | 'donations'>,
+    linkToMyAccount?: boolean
+  ) => void;
+  onBulkRegisterDonors: (
+    entries: BulkDonorItemInput[],
+    defaultCity: string,
+    defaultBloodType: BloodType
+  ) => Promise<boolean>;
   onSelectDonorCard: (donorId: string) => void;
   onOpenEditDonor: (donor: Donor) => void;
   onDeleteDonor: (donorId: string) => void;
@@ -19,36 +45,44 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
   currentUser,
   donors,
   onRegisterDonor,
+  onBulkRegisterDonors,
   onSelectDonorCard,
   onOpenEditDonor,
   onDeleteDonor,
   onOpenAuthModal,
-  onSwitchTab,
   onShowToast,
 }) => {
   const [subTab, setSubTab] = useState<'form' | 'directory'>('form');
-  const [manualByAdmin, setManualByAdmin] = useState(false);
+  const [entryMode, setEntryMode] = useState<'single' | 'bulk'>('single');
 
-  // Registration Form State
+  // Single Donor Form State (Name & Phone mandatory; rest optional or 1-click)
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [city, setCity] = useState('Kab. Landak');
+  const [bloodType, setBloodType] = useState<BloodType>('O+');
+  const [linkToMyAccount, setLinkToMyAccount] = useState(false);
+
+  // Optional Medical Fields
+  const [showOptionalMedical, setShowOptionalMedical] = useState(false);
   const [nik, setNik] = useState('');
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState<'Laki-laki' | 'Perempuan'>('Laki-laki');
-  const [abo, setAbo] = useState<AboGroup>('O');
-  const [rh, setRh] = useState<RhFactor>('+');
   const [weight, setWeight] = useState('');
-  const [phone, setPhone] = useState('');
-  const [city, setCity] = useState('Kab. Landak');
   const [lastDonorDate, setLastDonorDate] = useState('');
-  const [checks, setChecks] = useState([false, false, false, false]);
-  const [submittedErrors, setSubmittedErrors] = useState<{ nik?: boolean; dob?: boolean; weight?: boolean }>({});
+
+  // Bulk Import State (Text, CSV, TSV, TXT, JSON)
+  const [bulkText, setBulkText] = useState('');
+  const [bulkDefaultCity, setBulkDefaultCity] = useState('Kab. Landak');
+  const [bulkDefaultBlood, setBulkDefaultBlood] = useState<BloodType>('O+');
+  const [parsedRows, setParsedRows] = useState<ParsedDonorRow[]>([]);
+  const [importingBulk, setImportingBulk] = useState(false);
+  const bulkFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Directory Filter State
   const [dirSearch, setDirSearch] = useState('');
   const [dirBloodFilter, setDirBloodFilter] = useState<BloodType | 'ALL'>('ALL');
   const [dirOnlyReady, setDirOnlyReady] = useState(false);
 
-  const isAdmin = currentUser?.role === 'admin';
   const myLinkedDonor = useMemo(() => {
     if (!currentUser) return null;
     return (
@@ -56,38 +90,36 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
     );
   }, [currentUser, donors]);
 
-  // If Admin already has a personal linked donor card, default to Admin manual mode for convenience
+  // If user has no linked personal card yet, default linkToMyAccount to true & prefill once
   useEffect(() => {
-    if (isAdmin && myLinkedDonor) {
-      setManualByAdmin(true);
-    } else if (!isAdmin) {
-      setManualByAdmin(false);
+    if (!currentUser) {
+      setLinkToMyAccount(false);
+      return;
     }
-  }, [isAdmin, myLinkedDonor]);
-
-  const effectiveManualByAdmin = isAdmin && manualByAdmin;
-
-  // Prefill from user profile when creating own personal card
-  useEffect(() => {
-    if (!currentUser || effectiveManualByAdmin) return;
-    setName((prev) => prev || currentUser.name || '');
-    setCity((prev) => (prev && prev !== 'Kab. Landak' ? prev : currentUser.city || 'Kab. Landak'));
-    setPhone((prev) => prev || currentUser.phone || '');
-    if (currentUser.bloodType) {
-      const bt = currentUser.bloodType;
-      const nextRh: RhFactor = bt.endsWith('-') ? '-' : '+';
-      const nextAbo = bt.slice(0, -1) as AboGroup;
-      if (['A', 'B', 'AB', 'O'].includes(nextAbo)) {
-        setAbo(nextAbo);
-        setRh(nextRh);
-      }
+    const noPersonalCardYet = !myLinkedDonor;
+    setLinkToMyAccount(noPersonalCardYet);
+    if (noPersonalCardYet) {
+      setName((prev) => prev || currentUser.name || '');
+      setPhone((prev) => prev || currentUser.phone || '');
+      setCity((prev) => (prev && prev !== 'Kab. Landak' ? prev : currentUser.city || 'Kab. Landak'));
+      if (currentUser.bloodType) setBloodType(currentUser.bloodType);
     }
-  }, [currentUser, effectiveManualByAdmin]);
+    if (currentUser.city) {
+      setBulkDefaultCity((prev) => (prev === 'Kab. Landak' ? currentUser.city || 'Kab. Landak' : prev));
+    }
+  }, [currentUser, myLinkedDonor]);
 
   const age = useMemo(() => calculateAge(dob), [dob]);
   const parsedWeight = useMemo(() => parseFloat(weight), [weight]);
-  const bloodType = `${abo}${rh}` as BloodType;
   const elig = useMemo(() => calculateEligibility(lastDonorDate), [lastDonorDate]);
+
+  const cityQuickChoices = useMemo(() => {
+    const list: string[] = [...QUICK_CITIES];
+    if (currentUser?.city && !list.includes(currentUser.city)) {
+      list.unshift(currentUser.city);
+    }
+    return list;
+  }, [currentUser?.city]);
 
   const filteredDonors = useMemo(() => {
     const q = dirSearch.trim().toLowerCase();
@@ -103,92 +135,177 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
   }, [donors, dirSearch, dirBloodFilter, dirOnlyReady]);
 
   const handleNikChange = (val: string) => {
-    const digits = val.replace(/\D/g, '').slice(0, 16);
-    setNik(digits);
-    if (digits.length === 16) {
-      setSubmittedErrors((prev) => ({ ...prev, nik: false }));
-    }
+    setNik(val.replace(/\D/g, '').slice(0, 16));
   };
 
   const resetForm = () => {
-    setName(!effectiveManualByAdmin && currentUser ? currentUser.name : '');
+    const shouldPrefill = Boolean(currentUser && !myLinkedDonor);
+    setName(shouldPrefill ? currentUser!.name || '' : '');
+    setPhone(shouldPrefill ? currentUser!.phone || '' : '');
+    setCity(shouldPrefill ? currentUser!.city || 'Kab. Landak' : 'Kab. Landak');
+    setBloodType(shouldPrefill && currentUser!.bloodType ? currentUser!.bloodType : 'O+');
     setNik('');
     setDob('');
     setGender('Laki-laki');
-    setAbo('O');
-    setRh('+');
     setWeight('');
-    setPhone(!effectiveManualByAdmin && currentUser?.phone ? currentUser.phone : '');
-    setCity(!effectiveManualByAdmin && currentUser?.city ? currentUser.city : 'Kab. Landak');
     setLastDonorDate('');
-    setChecks([false, false, false, false]);
-    setSubmittedErrors({});
   };
 
-  const handleToggleManualMode = (checked: boolean) => {
-    setManualByAdmin(checked);
-    if (checked) {
-      setName('');
-      setPhone('');
-      setCity('Kab. Landak');
-    } else if (currentUser) {
-      setName(currentUser.name || '');
-      setPhone(currentUser.phone || '');
-      setCity(currentUser.city || 'Kab. Landak');
-    }
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmitSingle = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) {
-      onShowToast('Masuk Diperlukan', 'Silakan masuk akun terlebih dahulu untuk mendaftarkan kartu pendonor.', true);
+      onShowToast('Masuk Diperlukan', 'Silakan masuk akun terlebih dahulu untuk menambahkan pendonor.', true);
       onOpenAuthModal('login');
       return;
     }
 
-    const errs = {
-      nik: nik.length !== 16,
-      dob: age === null || age < 17 || age > 65,
-      weight: Number.isNaN(parsedWeight) || parsedWeight < 45,
-    };
-    setSubmittedErrors(errs);
-
-    if (errs.nik || errs.dob || errs.weight) {
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    if (cleanName.length < 2 || cleanPhone.replace(/\D/g, '').length < 6) {
       onShowToast(
-        'Periksa Input Anda',
-        'Pastikan NIK 16 digit, usia 17-65 tahun, dan berat badan >= 45 kg.',
+        'Nama & Nomor HP Wajib Diisi',
+        'Masukkan nama pendonor (min. 2 huruf) dan nomor HP aktif (min. 6 angka).',
         true
       );
       return;
     }
 
+    if (nik && nik.length !== 16) {
+      onShowToast('NIK Tidak Lengkap', 'Jika diisi, NIK harus tepat 16 digit angka (atau kosongkan).', true);
+      return;
+    }
+
+    if (!Number.isNaN(parsedWeight) && parsedWeight > 0 && parsedWeight < 45) {
+      onShowToast('Berat Badan Minimal 45 kg', 'Kosongkan atau isi >= 45 kg.', true);
+      return;
+    }
+
     onRegisterDonor(
       {
-        name: name.trim(),
+        name: cleanName,
         nik,
         dob,
         gender,
-        weight: parsedWeight,
+        weight: !Number.isNaN(parsedWeight) && parsedWeight > 0 ? parsedWeight : 0,
         bloodType,
-        phone: phone.trim(),
-        city: city.trim(),
+        phone: cleanPhone,
+        city: city.trim() || 'Kab. Landak',
         lastDonorDate,
         donationCount: lastDonorDate ? 1 : 0,
       },
-      effectiveManualByAdmin
+      !myLinkedDonor && linkToMyAccount
     );
 
     resetForm();
   };
 
-  const screeningItems = [
-    'Tidak sedang demam, flu, batuk, atau infeksi akut dalam 14 hari terakhir.',
-    'Tidak mengonsumsi antibiotik, aspirin, atau pengencer darah dalam 7 hari terakhir.',
-    'Tidak bertato, tindik, atau tindakan bedah minor dalam 6 bulan terakhir.',
-    'Tidak sedang hamil, menyusui, atau menstruasi berat (khusus perempuan).',
-  ];
+  // Parse bulk text whenever user clicks Parse or uploads a file
+  const handleParseBulkText = (textOverride?: string) => {
+    const source = textOverride !== undefined ? textOverride : bulkText;
+    const rows = parseDonorImportText(source, bulkDefaultCity, bulkDefaultBlood);
+    setParsedRows(rows);
+    if (rows.length === 0 && source.trim()) {
+      onShowToast(
+        'Belum Ada Data Terbaca',
+        'Pastikan setiap baris memuat minimal Nama dan Nomor HP (contoh: Budi - 081234567890).',
+        true
+      );
+    } else if (rows.length > 0) {
+      onShowToast('Data Terbaca', `${rows.length} baris berhasil diproses. Periksa pratinjau lalu simpan.`);
+    }
+  };
 
-  const previewAvatar = !effectiveManualByAdmin ? currentUser?.avatarUrl : undefined;
+  const handleBulkFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setBulkText(content);
+      handleParseBulkText(content);
+    } catch {
+      onShowToast('Gagal Membaca File', 'Pastikan file berformat CSV, TSV, TXT, atau JSON.', true);
+    } finally {
+      if (bulkFileInputRef.current) bulkFileInputRef.current.value = '';
+    }
+  };
+
+  const applyCityToAllRows = (targetCity: string) => {
+    const trimmed = targetCity.trim() || 'Kab. Landak';
+    setBulkDefaultCity(trimmed);
+    setParsedRows((prev) => prev.map((r) => ({ ...r, city: trimmed })));
+  };
+
+  const applyBloodToAllRows = (targetBlood: BloodType) => {
+    setBulkDefaultBlood(targetBlood);
+    setParsedRows((prev) => prev.map((r) => ({ ...r, bloodType: targetBlood })));
+  };
+
+  const updateParsedRow = (
+    rowKey: string,
+    patch: Partial<Pick<ParsedDonorRow, 'name' | 'phone' | 'city' | 'bloodType'>>
+  ) => {
+    setParsedRows((prev) =>
+      prev.map((r) => {
+        if (r.rowKey !== rowKey) return r;
+        const next = { ...r, ...patch };
+        const cleanDigits = normalizePhoneToken(next.phone) || next.phone.replace(/\D/g, '');
+        return {
+          ...next,
+          valid: next.name.trim().length >= 2 && cleanDigits.length >= 6,
+        };
+      })
+    );
+  };
+
+  const addEmptyPreviewRow = () => {
+    setParsedRows((prev) => [
+      ...prev,
+      {
+        rowKey: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: '',
+        phone: '',
+        city: bulkDefaultCity || 'Kab. Landak',
+        bloodType: bulkDefaultBlood,
+        valid: false,
+      },
+    ]);
+  };
+
+  const validParsedRows = useMemo(() => parsedRows.filter((r) => r.valid), [parsedRows]);
+
+  const handleSubmitBulk = async () => {
+    if (!currentUser) {
+      onShowToast('Masuk Diperlukan', 'Silakan masuk akun terlebih dahulu untuk mengimpor pendonor.', true);
+      onOpenAuthModal('login');
+      return;
+    }
+    if (validParsedRows.length === 0) {
+      onShowToast('Belum Ada Baris Valid', 'Minimal isi Nama dan Nomor HP yang valid.', true);
+      return;
+    }
+    setImportingBulk(true);
+    try {
+      const ok = await onBulkRegisterDonors(
+        validParsedRows.map((r) => ({
+          name: r.name.trim(),
+          phone: r.phone.trim(),
+          city: r.city.trim() || bulkDefaultCity || 'Kab. Landak',
+          bloodType: r.bloodType,
+        })),
+        bulkDefaultCity || 'Kab. Landak',
+        bulkDefaultBlood
+      );
+      if (ok) {
+        setBulkText('');
+        setParsedRows([]);
+        setSubTab('directory');
+      }
+    } finally {
+      setImportingBulk(false);
+    }
+  };
+
+  const previewAvatar = linkToMyAccount && !myLinkedDonor ? currentUser?.avatarUrl : undefined;
   const previewInitials = (name.trim() || 'ND')
     .split(' ')
     .filter(Boolean)
@@ -196,13 +313,19 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
     .map((p) => p[0]?.toUpperCase())
     .join('');
 
+  // Keep Abo/Rh synced with bloodType helper for TypeScript cleanliness
+  const _abo: AboGroup = (bloodType.slice(0, -1) as AboGroup) || 'O';
+  const _rh: RhFactor = bloodType.endsWith('-') ? '-' : '+';
+  void _abo;
+  void _rh;
+
   return (
     <section className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="fluid-h1 font-extrabold">Pendaftaran Pendonor Darah &amp; Skrining Medis</h1>
+          <h1 className="fluid-h1 font-extrabold">Tambah &amp; Direktori Pendonor Darah</h1>
           <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-            Kartu Digital dan profil akun saling terhubung otomatis.
+            Tambahkan pendonor satu per satu atau impor massal dari teks, WhatsApp, CSV, TSV, dan file daftar lainnya.
           </p>
         </div>
 
@@ -218,7 +341,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                   : { color: 'var(--text-secondary)' }
               }
             >
-              Formulir Daftar
+              Tambah Pendonor
             </button>
             <button
               type="button"
@@ -240,11 +363,11 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
         !currentUser ? (
           <div className="surface-card rounded-3xl p-6 sm:p-10 text-center max-w-2xl mx-auto space-y-4">
             <span className="pill-warn px-3 py-1 rounded-full text-[11px] font-extrabold uppercase inline-block">
-              Akun Diperlukan
+              Masuk Akun Diperlukan
             </span>
-            <h2 className="fluid-h1 font-extrabold">Masuk untuk Membuat Kartu Pendonor Digital</h2>
+            <h2 className="fluid-h1 font-extrabold">Masuk untuk Menambahkan Pendonor</h2>
             <p className="text-xs sm:text-sm max-w-lg mx-auto leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              Kartu Digital dan Profil Akun merupakan satu kesatuan. Silakan masuk atau daftar akun dengan Google terlebih dahulu agar foto, nama, dan domisili Anda tersinkron otomatis. Penambahan pendonor manual tanpa akun hanya tersedia untuk Administrator.
+              Semua pengguna yang sudah masuk dapat menambahkan pendonor satu per satu maupun mengimpor daftar teks/CSV dengan cepat cukup bermodal Nama dan Nomor HP.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               <button
@@ -263,400 +386,611 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
               </button>
             </div>
           </div>
-        ) : !isAdmin && myLinkedDonor ? (
-          <div className="surface-card rounded-3xl p-6 sm:p-10 text-center max-w-2xl mx-auto space-y-4">
-            <span className="pill-ok px-3 py-1 rounded-full text-[11px] font-extrabold uppercase inline-block">
-              Kartu Sudah Terbit · {myLinkedDonor.id}
-            </span>
-            <h2 className="fluid-h1 font-extrabold">Kartu Pendonor Digital Anda Sudah Aktif</h2>
-            <p className="text-xs sm:text-sm max-w-lg mx-auto leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              Akun <strong>{currentUser.name}</strong> sudah terhubung dengan Kartu Pendonor <strong>{myLinkedDonor.name}</strong> (Gol. {myLinkedDonor.bloodType} · {myLinkedDonor.city}). Untuk mengubah nama, foto profil, atau domisili kartu, perbarui melalui Panel Akun atau tombol Edit Kartu.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => onSelectDonorCard(myLinkedDonor.id)}
-                className="btn-cta px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold"
-              >
-                Buka Kartu Digital Saya
-              </button>
-              <button
-                type="button"
-                onClick={() => onSwitchTab('akun')}
-                className="btn-tactile px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold"
-              >
-                Edit Profil &amp; Foto di Panel Akun
-              </button>
-            </div>
-          </div>
         ) : (
-          <div className="grid grid-cols-1 desk:grid-cols-12 gap-5 items-start">
-            {/* Form Column (7 cols on desktop) */}
-            <form onSubmit={handleSubmit} className="desk:col-span-7 surface-card rounded-3xl p-4 sm:p-6 space-y-4">
-              {isAdmin && (
-                <div className="surface-inset rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div>
-                    <p className="text-xs font-extrabold">Mode Admin: Tambah Pendonor Manual (Tanpa Akun)</p>
-                    <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      {effectiveManualByAdmin
-                        ? 'Aktif — kartu baru ditambahkan ke direktori tanpa menautkan ke akun Admin.'
-                        : 'Nonaktif — formulir ini akan menerbitkan kartu pribadi yang tertaut ke akun Anda.'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {myLinkedDonor && !effectiveManualByAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectDonorCard(myLinkedDonor.id)}
-                        className="btn-tactile min-h-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold"
-                      >
-                        Lihat Kartu Saya
-                      </button>
-                    )}
-                    <label className="flex items-center gap-2 text-xs font-extrabold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={manualByAdmin}
-                        onChange={(e) => handleToggleManualMode(e.target.checked)}
-                        className="w-4 h-4 accent-rose-600 rounded"
-                      />
-                      <span>Manual Admin</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-
-              <h2
-                className="text-xs font-extrabold uppercase tracking-wider pb-2 border-b"
-                style={{ color: 'var(--accent)', borderColor: 'var(--border-control)' }}
-              >
-                1. Identitas &amp; Biometrik
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="sm:col-span-2">
-                  <label htmlFor="reg-name" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Nama Lengkap Sesuai KTP *
-                  </label>
-                  <input
-                    type="text"
-                    id="reg-name"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Contoh: dr. Hendra Wijaya"
-                    className="w-full rounded-xl px-3.5 py-2 text-sm field-control"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="reg-nik" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    NIK (16 Digit Angka) *
-                  </label>
-                  <input
-                    type="text"
-                    id="reg-nik"
-                    required
-                    maxLength={16}
-                    inputMode="numeric"
-                    value={nik}
-                    onChange={(e) => handleNikChange(e.target.value)}
-                    placeholder="6108xxxxxxxxxxxx"
-                    className="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control"
-                  />
-                  {submittedErrors.nik && (
-                    <p className="text-[11px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
-                      Wajib tepat 16 digit angka.
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label htmlFor="reg-dob" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Tanggal Lahir (17-65 Thn) *
-                  </label>
-                  <input
-                    type="date"
-                    id="reg-dob"
-                    required
-                    value={dob}
-                    onChange={(e) => {
-                      setDob(e.target.value);
-                      const nextAge = calculateAge(e.target.value);
-                      if (nextAge !== null && nextAge >= 17 && nextAge <= 65) {
-                        setSubmittedErrors((prev) => ({ ...prev, dob: false }));
-                      }
-                    }}
-                    className="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control"
-                  />
-                  {submittedErrors.dob && (
-                    <p className="text-[11px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
-                      Usia wajib antara 17 hingga 65 tahun.
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label htmlFor="reg-gender" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Jenis Kelamin *
-                  </label>
-                  <select
-                    id="reg-gender"
-                    required
-                    value={gender}
-                    onChange={(e) => setGender(e.target.value as 'Laki-laki' | 'Perempuan')}
-                    className="w-full rounded-xl px-3.5 py-2 text-sm font-semibold field-control"
-                  >
-                    <option value="Laki-laki">Laki-laki</option>
-                    <option value="Perempuan">Perempuan</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Golongan Darah &amp; Rhesus *
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={abo}
-                      onChange={(e) => setAbo(e.target.value as AboGroup)}
-                      required
-                      className="rounded-xl px-3 py-2 text-sm font-extrabold field-control"
-                    >
-                      <option value="A">Gol. A</option>
-                      <option value="B">Gol. B</option>
-                      <option value="AB">Gol. AB</option>
-                      <option value="O">Gol. O</option>
-                    </select>
-                    <select
-                      value={rh}
-                      onChange={(e) => setRh(e.target.value as RhFactor)}
-                      required
-                      className="rounded-xl px-3 py-2 text-sm font-extrabold field-control"
-                    >
-                      <option value="+">Rh (+)</option>
-                      <option value="-">Rh (-)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="reg-weight" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Berat Badan (kg, min. 45) *
-                  </label>
-                  <input
-                    type="number"
-                    id="reg-weight"
-                    required
-                    min={30}
-                    max={200}
-                    step={0.5}
-                    value={weight}
-                    onChange={(e) => {
-                      setWeight(e.target.value);
-                      if (parseFloat(e.target.value) >= 45) {
-                        setSubmittedErrors((prev) => ({ ...prev, weight: false }));
-                      }
-                    }}
-                    placeholder="65"
-                    className="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control"
-                  />
-                  {submittedErrors.weight && (
-                    <p className="text-[11px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
-                      Berat badan minimal adalah 45 kg.
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label htmlFor="reg-phone" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    No. WhatsApp Aktif *
-                  </label>
-                  <input
-                    type="tel"
-                    id="reg-phone"
-                    required
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="081256789012"
-                    className="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="reg-city" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Kota / Kabupaten Domisili *
-                  </label>
-                  <input
-                    type="text"
-                    id="reg-city"
-                    required
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="Kab. Landak / Pontianak"
-                    className="w-full rounded-xl px-3.5 py-2 text-sm field-control"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="reg-last-donor" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Tanggal Donor Terakhir
-                  </label>
-                  <input
-                    type="date"
-                    id="reg-last-donor"
-                    value={lastDonorDate}
-                    onChange={(e) => setLastDonorDate(e.target.value)}
-                    className="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control"
-                  />
-                </div>
-              </div>
-
-              <h2
-                className="text-xs font-extrabold uppercase tracking-wider pt-2 pb-2 border-b"
-                style={{ color: 'var(--accent)', borderColor: 'var(--border-control)' }}
-              >
-                2. Checklist Skrining Kesehatan 4 Poin
-              </h2>
-
-              <div className="space-y-2">
-                {screeningItems.map((label, idx) => (
-                  <label key={label} className="flex items-start gap-3 p-3 rounded-2xl surface-inset cursor-pointer">
-                    <input
-                      type="checkbox"
-                      required
-                      checked={checks[idx]}
-                      onChange={(e) => {
-                        const next = [...checks];
-                        next[idx] = e.target.checked;
-                        setChecks(next);
-                      }}
-                      className="mt-0.5 w-4 h-4 accent-rose-600 rounded"
-                    />
-                    <span className="text-xs leading-snug">{label}</span>
-                  </label>
-                ))}
-              </div>
-
-              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+          <div className="space-y-4">
+            {/* Switcher: Tambah Satu per Satu vs Impor Teks / CSV / Lainnya */}
+            <div className="surface-card rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="surface-inset p-1 rounded-xl grid grid-cols-2 gap-1 w-full sm:w-auto">
                 <button
                   type="button"
-                  onClick={resetForm}
-                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold btn-tactile"
+                  onClick={() => setEntryMode('single')}
+                  className="px-4 py-2 rounded-lg text-xs font-extrabold transition whitespace-nowrap"
+                  style={
+                    entryMode === 'single'
+                      ? { background: 'var(--surface-strong)', color: 'var(--accent)', boxShadow: 'var(--shadow-outset)' }
+                      : { color: 'var(--text-secondary)' }
+                  }
                 >
-                  Reset Form
+                  Tambah Satu per Satu
                 </button>
                 <button
-                  type="submit"
-                  className="w-full sm:w-auto px-6 py-3 rounded-xl text-xs sm:text-sm font-extrabold btn-cta"
+                  type="button"
+                  onClick={() => setEntryMode('bulk')}
+                  className="px-4 py-2 rounded-lg text-xs font-extrabold transition whitespace-nowrap"
+                  style={
+                    entryMode === 'bulk'
+                      ? { background: 'var(--surface-strong)', color: 'var(--accent)', boxShadow: 'var(--shadow-outset)' }
+                      : { color: 'var(--text-secondary)' }
+                  }
                 >
-                  {effectiveManualByAdmin ? 'Tambah Pendonor Manual' : 'Simpan & Terbitkan Kartu Digital'}
+                  Impor Teks / CSV / Lainnya
                 </button>
               </div>
-            </form>
+              {myLinkedDonor && (
+                <button
+                  type="button"
+                  onClick={() => onSelectDonorCard(myLinkedDonor.id)}
+                  className="btn-tactile min-h-0 px-3.5 py-2 rounded-xl text-xs font-extrabold"
+                >
+                  Kartu Saya: {myLinkedDonor.id} ↗
+                </button>
+              )}
+            </div>
 
-            {/* Sticky Live Digital Card Preview Column (5 cols on desktop) */}
-            <div className="desk:col-span-5 space-y-4 desk:sticky desk:top-20">
-              <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs sm:text-sm font-extrabold">Pratinjau Langsung Kartu Digital</h3>
-                  <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${elig.eligible ? 'pill-ok' : 'pill-warn'}`}>
-                    {elig.label}
-                  </span>
-                </div>
-
-                {/* Live Mini Card */}
-                <div className="rounded-2xl bg-gradient-to-br from-rose-600 via-red-700 to-slate-900 text-white p-5 shadow-xl relative overflow-hidden">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <span className="text-[10px] uppercase tracking-widest text-white/75 font-bold block">
-                        NadiDonor Official ID
-                      </span>
-                      <span className="text-sm font-extrabold">Kartu Pendonor Digital</span>
-                    </div>
-                    <div className="w-12 h-12 rounded-xl bg-white text-rose-600 flex items-center justify-center font-extrabold text-xl tabular-nums shadow">
-                      {bloodType}
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/30 bg-white/15 flex items-center justify-center font-extrabold text-sm">
-                      {previewAvatar ? (
-                        <img
-                          src={previewAvatar}
-                          alt={name || 'Profil'}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+            {entryMode === 'single' ? (
+              <div className="grid grid-cols-1 desk:grid-cols-12 gap-5 items-start">
+                {/* Single Donor Form Column */}
+                <form onSubmit={handleSubmitSingle} className="desk:col-span-7 surface-card rounded-3xl p-4 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--border-control)' }}>
+                    <h2 className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                      Input Cepat Pendonor (Wajib Nama &amp; Nomor HP)
+                    </h2>
+                    {!myLinkedDonor && (
+                      <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={linkToMyAccount}
+                          onChange={(e) => setLinkToMyAccount(e.target.checked)}
+                          className="w-4 h-4 accent-rose-600 rounded"
                         />
-                      ) : (
-                        <span>{previewInitials}</span>
-                      )}
+                        <span>Jadikan Kartu Pribadi Saya</span>
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label htmlFor="reg-name" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                        Nama Lengkap Pendonor *
+                      </label>
+                      <input
+                        type="text"
+                        id="reg-name"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Contoh: Budi Santoso"
+                        className="w-full rounded-xl px-3.5 py-2.5 text-sm field-control"
+                      />
                     </div>
-                    <div className="min-w-0">
-                      <span className="text-[10px] uppercase text-white/70 block">Nama Lengkap Pendonor</span>
-                      <p className="text-base sm:text-lg font-extrabold truncate">
-                        {name.trim() || 'Calon Pendonor NadiDonor'}
-                      </p>
+
+                    <div>
+                      <label htmlFor="reg-phone" className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                        No. HP / WhatsApp Aktif *
+                      </label>
+                      <input
+                        type="tel"
+                        id="reg-phone"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="081256789012"
+                        className="w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums field-control"
+                      />
+                    </div>
+
+                    {/* 1-Click Blood Type Selector */}
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                        Golongan Darah (1x Klik)
+                      </label>
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                        {BLOOD_TYPES.map((bt) => {
+                          const active = bloodType === bt;
+                          return (
+                            <button
+                              key={bt}
+                              type="button"
+                              onClick={() => setBloodType(bt)}
+                              className="py-2 rounded-xl text-xs font-extrabold transition tabular-nums"
+                              style={
+                                active
+                                  ? { background: 'var(--accent)', color: '#ffffff', boxShadow: 'var(--shadow-cta)' }
+                                  : { background: 'var(--surface-inset)', color: 'var(--text-primary)' }
+                              }
+                            >
+                              {bt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* City + 1-Click Chips */}
+                    <div className="sm:col-span-2 space-y-2">
+                      <label htmlFor="reg-city" className="block text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
+                        Kota / Kabupaten Domisili (Ketik atau 1x Klik)
+                      </label>
+                      <input
+                        type="text"
+                        id="reg-city"
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder="Kab. Landak / Pontianak"
+                        className="w-full rounded-xl px-3.5 py-2.5 text-sm field-control"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {cityQuickChoices.map((c) => {
+                          const selected = city.trim().toLowerCase() === c.toLowerCase();
+                          return (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setCity(c)}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-bold transition"
+                              style={
+                                selected
+                                  ? { background: 'var(--accent-soft)', color: 'var(--accent)' }
+                                  : { background: 'var(--surface-inset)', color: 'var(--text-secondary)' }
+                              }
+                            >
+                              {c}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-white/20 grid grid-cols-3 gap-2 text-xs">
-                    <div>
-                      <span className="text-[10px] text-white/70 block">Domisili</span>
-                      <span className="font-bold truncate block">{city.trim() || '-'}</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-white/70 block">Biometrik</span>
-                      <span className="font-bold tabular-nums">
-                        {!Number.isNaN(parsedWeight) && parsedWeight > 0 ? `${parsedWeight} kg` : '- kg'} /{' '}
-                        {age !== null ? `${age} thn` : '- thn'}
+                  {/* Collapsible Optional Biometrics */}
+                  <div className="surface-inset rounded-2xl p-3.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowOptionalMedical((v) => !v)}
+                      className="w-full flex items-center justify-between text-xs font-extrabold"
+                    >
+                      <span>Data Medis Lengkap (Opsional: NIK, Tgl Lahir, Berat Badan, Donor Terakhir)</span>
+                      <span style={{ color: 'var(--accent)' }}>{showOptionalMedical ? 'Tutup ▲' : 'Buka ▼'}</span>
+                    </button>
+
+                    {showOptionalMedical && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 pt-3 border-t" style={{ borderColor: 'var(--border-control)' }}>
+                        <div>
+                          <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            NIK (16 Digit, Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={16}
+                            inputMode="numeric"
+                            value={nik}
+                            onChange={(e) => handleNikChange(e.target.value)}
+                            placeholder="Kosongkan jika tidak ada"
+                            className="w-full rounded-xl px-3 py-2 text-xs tabular-nums field-control"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Tanggal Lahir (Opsional)
+                          </label>
+                          <input
+                            type="date"
+                            value={dob}
+                            onChange={(e) => setDob(e.target.value)}
+                            className="w-full rounded-xl px-3 py-2 text-xs tabular-nums field-control"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Jenis Kelamin
+                          </label>
+                          <select
+                            value={gender}
+                            onChange={(e) => setGender(e.target.value as 'Laki-laki' | 'Perempuan')}
+                            className="w-full rounded-xl px-3 py-2 text-xs font-semibold field-control"
+                          >
+                            <option value="Laki-laki">Laki-laki</option>
+                            <option value="Perempuan">Perempuan</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Berat Badan (kg, Opsional)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={200}
+                            step={0.5}
+                            value={weight}
+                            onChange={(e) => setWeight(e.target.value)}
+                            placeholder="Opsional (min. 45 jika diisi)"
+                            className="w-full rounded-xl px-3 py-2 text-xs tabular-nums field-control"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Tanggal Donor Terakhir (Opsional)
+                          </label>
+                          <input
+                            type="date"
+                            value={lastDonorDate}
+                            onChange={(e) => setLastDonorDate(e.target.value)}
+                            className="w-full rounded-xl px-3 py-2 text-xs tabular-nums field-control"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-1 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+                    <button
+                      type="button"
+                      onClick={resetForm}
+                      className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold btn-tactile"
+                    >
+                      Reset Form
+                    </button>
+                    <button
+                      type="submit"
+                      className="w-full sm:w-auto px-6 py-3 rounded-xl text-xs sm:text-sm font-extrabold btn-cta"
+                    >
+                      {!myLinkedDonor && linkToMyAccount
+                        ? 'Simpan & Terbitkan Kartu Pribadi'
+                        : 'Tambahkan Pendonor'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Live Mini Preview */}
+                <div className="desk:col-span-5 space-y-4 desk:sticky desk:top-20">
+                  <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs sm:text-sm font-extrabold">Pratinjau Kartu Pendonor</h3>
+                      <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${elig.eligible ? 'pill-ok' : 'pill-warn'}`}>
+                        {elig.label}
                       </span>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-white/70 block">Interval</span>
-                      <span className="font-bold tabular-nums">{elig.label}</span>
-                    </div>
-                  </div>
-                </div>
 
-                {/* Real-time Validation Checklist */}
-                <div className="surface-inset rounded-2xl p-3.5 space-y-2 text-xs">
-                  <h4 className="font-extrabold uppercase tracking-wider text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    Validasi Kelayakan Otomatis
-                  </h4>
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--text-secondary)' }}>NIK (16 digit)</span>
-                    <span className="font-bold tabular-nums">
-                      {nik.length === 16 ? 'Valid (16 digit)' : `${nik.length} / 16 digit`}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--text-secondary)' }}>Usia (17-65 tahun)</span>
-                    <span className="font-bold tabular-nums">
-                      {age !== null
-                        ? age >= 17 && age <= 65
-                          ? `${age} thn (Memenuhi)`
-                          : `${age} thn (Luar batas)`
-                        : 'Menunggu tanggal lahir'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--text-secondary)' }}>Berat Badan (&gt;= 45 kg)</span>
-                    <span className="font-bold tabular-nums">
-                      {!Number.isNaN(parsedWeight) && parsedWeight > 0
-                        ? parsedWeight >= 45
-                          ? `${parsedWeight} kg (Memenuhi)`
-                          : `${parsedWeight} kg (< 45 kg)`
-                        : 'Menunggu input'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--text-secondary)' }}>Jeda Donor (&gt;= 60 hari)</span>
-                    <span className="font-bold tabular-nums">{elig.label}</span>
+                    <div className="rounded-2xl bg-gradient-to-br from-rose-600 via-red-700 to-slate-900 text-white p-5 shadow-xl relative overflow-hidden">
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <span className="text-[10px] uppercase tracking-widest text-white/75 font-bold block">
+                            NadiDonor Official ID
+                          </span>
+                          <span className="text-sm font-extrabold">Kartu Pendonor Digital</span>
+                        </div>
+                        <div className="w-12 h-12 rounded-xl bg-white text-rose-600 flex items-center justify-center font-extrabold text-xl tabular-nums shadow">
+                          {bloodType}
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex items-center gap-3">
+                        <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/30 bg-white/15 flex items-center justify-center font-extrabold text-sm">
+                          {previewAvatar ? (
+                            <img
+                              src={previewAvatar}
+                              alt={name || 'Profil'}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span>{previewInitials}</span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[10px] uppercase text-white/70 block">Nama Lengkap Pendonor</span>
+                          <p className="text-base sm:text-lg font-extrabold truncate">
+                            {name.trim() || 'Nama Pendonor'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 pt-3 border-t border-white/20 grid grid-cols-3 gap-2 text-xs">
+                        <div>
+                          <span className="text-[10px] text-white/70 block">Domisili</span>
+                          <span className="font-bold truncate block">{city.trim() || '-'}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-white/70 block">Kontak</span>
+                          <span className="font-bold tabular-nums truncate block">{phone.trim() || '-'}</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] text-white/70 block">Biometrik</span>
+                          <span className="font-bold tabular-nums">
+                            {!Number.isNaN(parsedWeight) && parsedWeight > 0 ? `${parsedWeight} kg` : '-'} /{' '}
+                            {age !== null ? `${age} th` : '-'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              /* Bulk Text / CSV / TSV / File Importer */
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 desk:grid-cols-12 gap-5 items-start">
+                  {/* Left: Text Paste & File Upload */}
+                  <div className="desk:col-span-6 surface-card rounded-3xl p-4 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="fluid-h2 font-extrabold">Tempel Teks atau Unggah CSV / File</h2>
+                        <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                          Mendukung daftar WhatsApp, baris teks nama &amp; HP, salinan Excel/Sheets, CSV, TSV, TXT, maupun JSON.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sample =
+                            '1. Budi Santoso - 081234567890 - Pontianak - O+\nSiti Aminah, 085211223344, Kab. Landak, A+\nAndi Wijaya | 081399887766\nRina Kusuma 082198765432 (Ngabang) AB+';
+                          setBulkText(sample);
+                          handleParseBulkText(sample);
+                        }}
+                        className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-[11px] font-extrabold"
+                      >
+                        Isi Contoh Format
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={bulkFileInputRef}
+                        type="file"
+                        accept=".csv,.tsv,.txt,.json,text/csv,text/plain,application/json"
+                        onChange={(e) => void handleBulkFileUpload(e)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => bulkFileInputRef.current?.click()}
+                        className="btn-tactile px-4 py-2 rounded-xl text-xs font-extrabold"
+                      >
+                        Unggah File (.csv / .tsv / .txt / .json)
+                      </button>
+                      {bulkText && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBulkText('');
+                            setParsedRows([]);
+                          }}
+                          className="btn-tactile px-3 py-2 rounded-xl text-xs font-bold"
+                        >
+                          Bersihkan
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                        Tempel Teks Daftar Nama &amp; Nomor HP di Sini:
+                      </label>
+                      <textarea
+                        rows={7}
+                        value={bulkText}
+                        onChange={(e) => setBulkText(e.target.value)}
+                        placeholder={
+                          'Contoh bebas:\nBudi Santoso - 081234567890\nSiti Aminah, 085211223344, Ngabang, A+\natau salin langsung kolom dari Excel / CSV...'
+                        }
+                        className="w-full rounded-2xl p-3.5 text-xs sm:text-sm font-mono field-control"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleParseBulkText()}
+                      className="btn-cta w-full py-3 rounded-xl text-xs sm:text-sm font-extrabold"
+                    >
+                      Baca &amp; Pratinjau Daftar Pendonor
+                    </button>
+                  </div>
+
+                  {/* Right: 1-Click Domisili & Golongan Darah Controls */}
+                  <div className="desk:col-span-6 surface-card rounded-3xl p-4 sm:p-6 space-y-4">
+                    <div>
+                      <h2 className="fluid-h2 font-extrabold">Atur Domisili &amp; Gol. Darah 1x Klik</h2>
+                      <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        Jika daftar teks/CSV tidak memuat kota atau golongan darah, pilih di bawah lalu klik sekali untuk menerapkan ke seluruh daftar sekaligus.
+                      </p>
+                    </div>
+
+                    {/* 1-Click Domisili */}
+                    <div className="surface-inset rounded-2xl p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold">1. Domisili Bawaan &amp; Massal</span>
+                        <button
+                          type="button"
+                          onClick={() => applyCityToAllRows(bulkDefaultCity)}
+                          className="btn-cta min-h-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold"
+                        >
+                          1x Klik Terapkan ke Semua
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={bulkDefaultCity}
+                        onChange={(e) => setBulkDefaultCity(e.target.value)}
+                        placeholder="Contoh: Kab. Landak"
+                        className="w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm field-control"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {cityQuickChoices.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => applyCityToAllRows(c)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold transition"
+                            style={
+                              bulkDefaultCity.trim().toLowerCase() === c.toLowerCase()
+                                ? { background: 'var(--accent)', color: '#ffffff' }
+                                : { background: 'var(--surface-card)', color: 'var(--text-secondary)' }
+                            }
+                          >
+                            {c}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 1-Click Blood Type */}
+                    <div className="surface-inset rounded-2xl p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold">2. Golongan Darah Bawaan &amp; Massal</span>
+                        <button
+                          type="button"
+                          onClick={() => applyBloodToAllRows(bulkDefaultBlood)}
+                          className="btn-cta min-h-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold"
+                        >
+                          1x Klik Terapkan ({bulkDefaultBlood}) ke Semua
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-4 gap-2">
+                        {BLOOD_TYPES.map((bt) => {
+                          const active = bulkDefaultBlood === bt;
+                          return (
+                            <button
+                              key={bt}
+                              type="button"
+                              onClick={() => applyBloodToAllRows(bt)}
+                              className="py-2 rounded-xl text-xs font-extrabold transition tabular-nums"
+                              style={
+                                active
+                                  ? { background: 'var(--accent)', color: '#ffffff', boxShadow: 'var(--shadow-cta)' }
+                                  : { background: 'var(--surface-card)', color: 'var(--text-primary)' }
+                              }
+                            >
+                              {bt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Parsed Preview & Edit Table */}
+                {parsedRows.length > 0 && (
+                  <div className="surface-card rounded-3xl p-4 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="fluid-h2 font-extrabold">
+                          Pratinjau Pendonor Siap Impor ({validParsedRows.length} Valid dari {parsedRows.length} Baris)
+                        </h3>
+                        <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                          Anda masih dapat mengedit nama, nomor HP, domisili, atau golongan darah langsung di tabel sebelum disimpan.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={addEmptyPreviewRow}
+                          className="btn-tactile px-3.5 py-2 rounded-xl text-xs font-extrabold"
+                        >
+                          + Tambah Baris
+                        </button>
+                        <button
+                          type="button"
+                          disabled={importingBulk || validParsedRows.length === 0}
+                          onClick={() => void handleSubmitBulk()}
+                          className="btn-cta px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold disabled:opacity-60"
+                        >
+                          {importingBulk
+                            ? 'Menyimpan...'
+                            : `Simpan Semua Pendonor (${validParsedRows.length})`}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b" style={{ borderColor: 'var(--border-control)', color: 'var(--text-muted)' }}>
+                            <th className="py-2 px-2">No</th>
+                            <th className="py-2 px-2">Nama *</th>
+                            <th className="py-2 px-2">No. HP / WA *</th>
+                            <th className="py-2 px-2">Domisili</th>
+                            <th className="py-2 px-2">Gol. Darah</th>
+                            <th className="py-2 px-2 text-right">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y" style={{ borderColor: 'var(--border-control)' }}>
+                          {parsedRows.map((row, idx) => (
+                            <tr key={row.rowKey}>
+                              <td className="py-2 px-2 tabular-nums font-bold" style={{ color: 'var(--text-muted)' }}>
+                                {idx + 1}
+                              </td>
+                              <td className="py-2 px-2 min-w-[160px]">
+                                <input
+                                  type="text"
+                                  value={row.name}
+                                  onChange={(e) => updateParsedRow(row.rowKey, { name: e.target.value })}
+                                  placeholder="Nama lengkap"
+                                  className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                                />
+                              </td>
+                              <td className="py-2 px-2 min-w-[140px]">
+                                <input
+                                  type="tel"
+                                  value={row.phone}
+                                  onChange={(e) => updateParsedRow(row.rowKey, { phone: e.target.value })}
+                                  placeholder="0812..."
+                                  className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs tabular-nums"
+                                />
+                              </td>
+                              <td className="py-2 px-2 min-w-[140px]">
+                                <input
+                                  type="text"
+                                  value={row.city}
+                                  onChange={(e) => updateParsedRow(row.rowKey, { city: e.target.value })}
+                                  placeholder="Domisili"
+                                  className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs"
+                                />
+                              </td>
+                              <td className="py-2 px-2 min-w-[95px]">
+                                <select
+                                  value={row.bloodType}
+                                  onChange={(e) =>
+                                    updateParsedRow(row.rowKey, { bloodType: e.target.value as BloodType })
+                                  }
+                                  className="field-control w-full rounded-lg px-2 py-1.5 text-xs font-extrabold"
+                                >
+                                  {BLOOD_TYPES.map((bt) => (
+                                    <option key={bt} value={bt}>
+                                      {bt}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2 px-2 text-right whitespace-nowrap">
+                                <span
+                                  className={`inline-block mr-2 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                    row.valid ? 'pill-ok' : 'pill-warn'
+                                  }`}
+                                >
+                                  {row.valid ? 'Siap' : 'Cek HP/Nama'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setParsedRows((prev) => prev.filter((r) => r.rowKey !== row.rowKey))
+                                  }
+                                  className="btn-tactile min-h-0 px-2 py-1 rounded-lg text-[11px] font-extrabold"
+                                  title="Hapus baris"
+                                >
+                                  ✕
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )
       ) : (
@@ -703,7 +1037,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                 onClick={() => setSubTab('form')}
                 className="px-4 py-2 rounded-xl text-xs font-extrabold btn-cta"
               >
-                + Daftarkan Pendonor Baru
+                + Tambah Pendonor Baru
               </button>
             </div>
           ) : (
@@ -715,7 +1049,8 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                   Boolean(currentUser) &&
                   (currentUser!.role === 'admin' ||
                     currentUser!.linkedDonorId === d.id ||
-                    (Boolean(d.ownerUserId) && d.ownerUserId === currentUser!.id));
+                    (Boolean(d.ownerUserId) && d.ownerUserId === currentUser!.id) ||
+                    (Boolean(d.createdByUserId) && d.createdByUserId === currentUser!.id));
                 const canDelete = Boolean(currentUser?.role === 'admin' && donors.length > 1);
 
                 return (
@@ -761,20 +1096,22 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                           <span className="font-bold">{d.city}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span style={{ color: 'var(--text-muted)' }}>Biometrik:</span>
-                          <span className="font-bold tabular-nums">
-                            {d.weight} kg · {dAge ?? '-'} thn
-                          </span>
+                          <span style={{ color: 'var(--text-muted)' }}>Kontak WA:</span>
+                          <span className="font-bold tabular-nums">{d.phone || '-'}</span>
                         </div>
+                        {(d.weight > 0 || dAge !== null) && (
+                          <div className="flex justify-between">
+                            <span style={{ color: 'var(--text-muted)' }}>Biometrik:</span>
+                            <span className="font-bold tabular-nums">
+                              {d.weight > 0 ? `${d.weight} kg` : '- kg'} · {dAge ?? '-'} thn
+                            </span>
+                          </div>
+                        )}
                         <div className="flex justify-between">
                           <span style={{ color: 'var(--text-muted)' }}>Donasi:</span>
                           <span className="font-extrabold tabular-nums" style={{ color: 'var(--accent)' }}>
-                            {d.donationCount || 0} Kantong
+                            {d.donationCount || 0} Kantong · {formatDateID(d.lastDonorDate)}
                           </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span style={{ color: 'var(--text-muted)' }}>Terakhir Donor:</span>
-                          <span className="font-semibold tabular-nums">{formatDateID(d.lastDonorDate)}</span>
                         </div>
                       </div>
                     </div>

@@ -109,6 +109,12 @@ const DEFAULT_TRUSTED_ORIGINS = [
 let schemaReady = false;
 const qrCache = new Map<string, { bytes: Uint8Array<ArrayBuffer>; expiresAt: number }>();
 
+// Isolate fallback store when Cloudflare D1 binding/API secrets are not yet configured
+const memUsers = new Map<string, WorkerUser>();
+const memCollections = new Map<string, unknown>();
+const memAuditLogs: AuditLogEntry[] = [];
+const memMedia = new Map<string, MediaAssetRow>();
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -728,21 +734,29 @@ function toPublicUser(u: WorkerUser) {
 }
 
 async function listUsers(env: PagesEnv): Promise<WorkerUser[]> {
-  if (!hasD1Config(env)) return [];
+  if (!hasD1Config(env)) {
+    return Array.from(memUsers.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
   await ensureD1Schema(env);
   const rows = await queryD1(env, 'SELECT * FROM users ORDER BY created_at DESC');
   return rows.map(mapUserRow);
 }
 
 async function getUserById(env: PagesEnv, id: string): Promise<WorkerUser | null> {
-  if (!hasD1Config(env)) return null;
+  if (!hasD1Config(env)) return memUsers.get(id) ?? null;
   await ensureD1Schema(env);
   const rows = await queryD1(env, 'SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
   return rows[0] ? mapUserRow(rows[0]) : null;
 }
 
 async function getUserByEmail(env: PagesEnv, email: string): Promise<WorkerUser | null> {
-  if (!hasD1Config(env)) return null;
+  const lower = email.trim().toLowerCase();
+  if (!hasD1Config(env)) {
+    for (const u of memUsers.values()) {
+      if (u.email.toLowerCase() === lower) return u;
+    }
+    return null;
+  }
   await ensureD1Schema(env);
   const rows = await queryD1(env, 'SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1', [
     email,
@@ -751,6 +765,10 @@ async function getUserByEmail(env: PagesEnv, email: string): Promise<WorkerUser 
 }
 
 async function upsertUser(env: PagesEnv, user: WorkerUser): Promise<void> {
+  if (!hasD1Config(env)) {
+    memUsers.set(user.id, { ...user });
+    return;
+  }
   await ensureD1Schema(env);
   await queryD1(
     env,
@@ -792,8 +810,22 @@ async function upsertUser(env: PagesEnv, user: WorkerUser): Promise<void> {
   );
 }
 
+async function deleteUserRecord(env: PagesEnv, id: string): Promise<void> {
+  if (!hasD1Config(env)) {
+    memUsers.delete(id);
+    return;
+  }
+  await ensureD1Schema(env);
+  await queryD1(env, 'DELETE FROM users WHERE id = ?', [id]);
+}
+
 async function getCollection<T>(env: PagesEnv, key: string, fallback: T): Promise<T> {
-  if (!hasD1Config(env)) return structuredClone(fallback);
+  if (!hasD1Config(env)) {
+    if (!memCollections.has(key)) {
+      memCollections.set(key, structuredClone(fallback));
+    }
+    return structuredClone(memCollections.get(key) as T);
+  }
   await ensureD1Schema(env);
   const rows = await queryD1<{ json_data: string }>(
     env,
@@ -813,6 +845,10 @@ async function getCollection<T>(env: PagesEnv, key: string, fallback: T): Promis
 }
 
 async function saveCollection(env: PagesEnv, key: string, data: unknown): Promise<void> {
+  if (!hasD1Config(env)) {
+    memCollections.set(key, structuredClone(data));
+    return;
+  }
   await ensureD1Schema(env);
   await queryD1(
     env,
@@ -832,24 +868,56 @@ async function appendAuditLog(
   action: string,
   detail: string
 ): Promise<void> {
-  if (!hasD1Config(env)) return;
+  const entry: AuditLogEntry = {
+    id: `LOG-${randomHex(4).toUpperCase()}`,
+    timestamp: new Date().toISOString(),
+    actorId,
+    actorName,
+    action,
+    detail,
+  };
+  if (!hasD1Config(env)) {
+    memAuditLogs.unshift(entry);
+    if (memAuditLogs.length > 150) memAuditLogs.length = 150;
+    return;
+  }
   await ensureD1Schema(env);
   await queryD1(
     env,
     `INSERT INTO audit_logs (id, timestamp, actor_id, actor_name, action, detail)
      VALUES (?, ?, ?, ?, ?, ?)`,
-    [`LOG-${randomHex(4).toUpperCase()}`, new Date().toISOString(), actorId, actorName, action, detail]
+    [entry.id, entry.timestamp, entry.actorId, entry.actorName, entry.action, entry.detail]
   );
+}
+
+type SessionSnap = Omit<WorkerUser, 'passwordHash'>;
+
+async function createSessionToken(user: WorkerUser, env: PagesEnv): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
+  if (hasD1Config(env)) {
+    return signPayloadToken({ uid: user.id, exp }, env);
+  }
+  const { passwordHash: _pw, ...snap } = user;
+  const compactAvatar =
+    snap.avatarUrl && snap.avatarUrl.startsWith('data:') ? '' : (snap.avatarUrl || '');
+  return signPayloadToken({ uid: user.id, exp, snap: { ...snap, avatarUrl: compactAvatar } }, env);
 }
 
 async function getAuthenticatedUser(request: Request, env: PagesEnv): Promise<WorkerUser | null> {
   const cookies = parseCookies(request);
   const token = cookies[SESSION_COOKIE_NAME];
-  const session = await verifyPayloadToken<{ uid?: string; exp?: number }>(token, env);
+  const session = await verifyPayloadToken<{ uid?: string; exp?: number; snap?: SessionSnap }>(
+    token,
+    env
+  );
   if (!session?.uid || !session.exp || session.exp < Math.floor(Date.now() / 1000)) {
     return null;
   }
-  const user = await getUserById(env, session.uid);
+  let user = await getUserById(env, session.uid);
+  if (!user && !hasD1Config(env) && session.snap && session.snap.id === session.uid) {
+    user = { ...session.snap };
+    memUsers.set(user.id, user);
+  }
   if (!user || user.status === 'suspended') return null;
   return user;
 }
@@ -907,17 +975,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     // ---------------------------------------------------------------------
     if (method === 'GET' && pathname === '/api/auth/config') {
       let hasAdmin = false;
-      if (hasD1Config(env)) {
-        try {
-          await ensureD1Schema(env);
-          const rows = await queryD1<{ id: string }>(
-            env,
-            "SELECT id FROM users WHERE role = 'admin' LIMIT 1"
-          );
-          hasAdmin = rows.length > 0;
-        } catch {
-          hasAdmin = false;
-        }
+      try {
+        const users = await listUsers(env);
+        hasAdmin = users.some((u) => u.role === 'admin');
+      } catch {
+        hasAdmin = false;
       }
       return jsonResponse({
         googleConfigured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
@@ -946,12 +1008,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return jsonResponse(
           { error: 'Layanan autentikasi Google belum aktif.' },
           500
-        );
-      }
-      if (!hasD1Config(env)) {
-        return jsonResponse(
-          { error: 'Layanan penyimpanan akun belum tersedia.' },
-          503
         );
       }
 
@@ -1268,10 +1324,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         );
       }
 
-      const sessionToken = await signPayloadToken(
-        { uid: user.id, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC },
-        env
-      );
+      const sessionToken = await createSessionToken(user, env);
       const headers = new Headers();
       headers.set('Content-Type', 'text/html; charset=utf-8');
       headers.append('Set-Cookie', clearStateCookie);
@@ -1286,9 +1339,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     // EMAIL + PASSWORD AUTH (REQUIRES LINKED GOOGLE) & GOOGLE PASSWORD RESET
     // ---------------------------------------------------------------------
     if (method === 'POST' && pathname === '/api/auth/register') {
-      if (!hasD1Config(env)) {
-        return jsonResponse({ error: 'Layanan penyimpanan akun belum siap.' }, 503);
-      }
       const cookies = parseCookies(request);
       const clearIntentCookie = buildCookieHeader(GOOGLE_INTENT_COOKIE_NAME, '', {
         maxAge: 0,
@@ -1406,10 +1456,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         `Pendaftaran akun baru dengan sandi & tautan Google (${newUser.role})`
       );
 
-      const sessionToken = await signPayloadToken(
-        { uid: newUser.id, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC },
-        env
-      );
+      const sessionToken = await createSessionToken(newUser, env);
       const headers = new Headers();
       headers.append('Set-Cookie', clearIntentCookie);
       headers.append(
@@ -1423,9 +1470,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     }
 
     if (method === 'POST' && pathname === '/api/auth/reset-password-google') {
-      if (!hasD1Config(env)) {
-        return jsonResponse({ error: 'Layanan akun belum siap.' }, 503);
-      }
       const cookies = parseCookies(request);
       const clearIntentCookie = buildCookieHeader(GOOGLE_INTENT_COOKIE_NAME, '', {
         maxAge: 0,
@@ -1515,10 +1559,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         `Reset kata sandi melalui verifikasi Google (${user.email})`
       );
 
-      const sessionToken = await signPayloadToken(
-        { uid: user.id, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC },
-        env
-      );
+      const sessionToken = await createSessionToken(user, env);
       const headers = new Headers();
       headers.append('Set-Cookie', clearIntentCookie);
       headers.append(
@@ -1532,9 +1573,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     }
 
     if (method === 'POST' && pathname === '/api/auth/login') {
-      if (!hasD1Config(env)) {
-        return jsonResponse({ error: 'Layanan penyimpanan akun belum siap.' }, 503);
-      }
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
       const email = typeof body['email'] === 'string' ? body['email'].trim().toLowerCase() : '';
       const password = typeof body['password'] === 'string' ? body['password'] : '';
@@ -1569,10 +1607,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       await upsertUser(env, user);
       await appendAuditLog(env, user.id, user.name, 'USER_LOGIN', 'Masuk dengan Email & Kata Sandi');
 
-      const sessionToken = await signPayloadToken(
-        { uid: user.id, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC },
-        env
-      );
+      const sessionToken = await createSessionToken(user, env);
       return jsonResponse({ user: toPublicUser(user) }, 200, {
         'Set-Cookie': buildCookieHeader(SESSION_COOKIE_NAME, sessionToken, {
           maxAge: SESSION_TTL_SEC,
@@ -1654,14 +1689,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     }
 
     // ---------------------------------------------------------------------
-    // CLOUDFLARE D1 MEDIA UPLOAD / GET / DELETE
+    // MEDIA UPLOAD / GET / DELETE (D1 OR ISOLATE FALLBACK)
     // ---------------------------------------------------------------------
     if (method === 'POST' && pathname === '/api/media/upload') {
       const currentUser = await getAuthenticatedUser(request, env);
       if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
-      if (!hasD1Config(env)) {
-        return jsonResponse({ error: 'Penyimpanan media server belum tersedia.' }, 503);
-      }
 
       const body = (await request.json().catch(() => ({}))) as {
         dataUrl?: unknown;
@@ -1699,28 +1731,45 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
       const id = `MED-${randomHex(6).toUpperCase()}`;
       const createdAt = new Date().toISOString();
-      await ensureD1Schema(env);
-      await queryD1(
-        env,
-        `INSERT INTO media_assets (id, owner_user_id, purpose, filename, mime_type, byte_size, data_base64, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          currentUser.id,
-          purpose,
-          safeFilename,
-          mimeType,
-          bytes.length,
-          bytesToBase64(bytes),
-          createdAt,
-        ]
-      );
+      const row: MediaAssetRow = {
+        id,
+        owner_user_id: currentUser.id,
+        purpose,
+        filename: safeFilename,
+        mime_type: mimeType,
+        byte_size: bytes.length,
+        data_base64: bytesToBase64(bytes),
+        created_at: createdAt,
+      };
+
+      if (hasD1Config(env)) {
+        await ensureD1Schema(env);
+        await queryD1(
+          env,
+          `INSERT INTO media_assets (id, owner_user_id, purpose, filename, mime_type, byte_size, data_base64, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            row.id,
+            row.owner_user_id,
+            row.purpose,
+            row.filename,
+            row.mime_type,
+            row.byte_size,
+            row.data_base64,
+            row.created_at,
+          ]
+        );
+      } else {
+        memMedia.set(id, row);
+      }
+
+      const storageMode = hasD1Config(env) ? 'cloudflare-d1' : 'local-file';
       await appendAuditLog(
         env,
         currentUser.id,
         currentUser.name,
         'MEDIA_UPLOAD',
-        `Unggah ${purpose} (${Math.round(bytes.length / 1024)} KB) ke cloudflare-d1`
+        `Unggah ${purpose} (${Math.round(bytes.length / 1024)} KB)`
       );
       return jsonResponse(
         {
@@ -1728,7 +1777,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           url: `/api/media/${id}`,
           mimeType,
           byteSize: bytes.length,
-          storage: 'cloudflare-d1',
+          storage: storageMode,
         },
         201
       );
@@ -1739,18 +1788,20 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (!mediaId || mediaId.includes('/')) {
         return jsonResponse({ error: 'ID media tidak valid.' }, 400);
       }
-      if (!hasD1Config(env)) {
-        return jsonResponse({ error: 'Media tidak ditemukan.' }, 404);
-      }
-      await ensureD1Schema(env);
 
       if (method === 'GET') {
-        const rows = await queryD1<MediaAssetRow>(
-          env,
-          'SELECT * FROM media_assets WHERE id = ? LIMIT 1',
-          [mediaId]
-        );
-        const asset = rows[0];
+        let asset: MediaAssetRow | undefined;
+        if (hasD1Config(env)) {
+          await ensureD1Schema(env);
+          const rows = await queryD1<MediaAssetRow>(
+            env,
+            'SELECT * FROM media_assets WHERE id = ? LIMIT 1',
+            [mediaId]
+          );
+          asset = rows[0];
+        } else {
+          asset = memMedia.get(mediaId);
+        }
         if (!asset) return jsonResponse({ error: 'Media tidak ditemukan.' }, 404);
         const bytes = base64ToBytes(asset.data_base64);
         return new Response(bytes, {
@@ -1766,17 +1817,27 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (method === 'DELETE') {
         const currentUser = await getAuthenticatedUser(request, env);
         if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
-        const rows = await queryD1<MediaAssetRow>(
-          env,
-          'SELECT id, owner_user_id FROM media_assets WHERE id = ? LIMIT 1',
-          [mediaId]
-        );
-        const asset = rows[0];
+        let asset: { id: string; owner_user_id: string } | undefined;
+        if (hasD1Config(env)) {
+          await ensureD1Schema(env);
+          const rows = await queryD1<MediaAssetRow>(
+            env,
+            'SELECT id, owner_user_id FROM media_assets WHERE id = ? LIMIT 1',
+            [mediaId]
+          );
+          asset = rows[0];
+        } else {
+          asset = memMedia.get(mediaId);
+        }
         if (!asset) return jsonResponse({ error: 'Media tidak ditemukan.' }, 404);
         if (currentUser.role !== 'admin' && asset.owner_user_id !== currentUser.id) {
           return jsonResponse({ error: 'Anda tidak memiliki izin menghapus media ini.' }, 403);
         }
-        await queryD1(env, 'DELETE FROM media_assets WHERE id = ?', [mediaId]);
+        if (hasD1Config(env)) {
+          await queryD1(env, 'DELETE FROM media_assets WHERE id = ?', [mediaId]);
+        } else {
+          memMedia.delete(mediaId);
+        }
         await appendAuditLog(env, currentUser.id, currentUser.name, 'MEDIA_DELETE', `Hapus media ${mediaId}`);
         return jsonResponse({ ok: true });
       }
@@ -1916,7 +1977,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
       const stockData = await getCollection<BloodStockItem[]>(env, 'stockData', DEFAULT_STOCK_DATA);
       const savedSettings = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
-      const allUsers = hasD1Config(env) ? await listUsers(env) : [];
+      const allUsers = await listUsers(env);
 
       const safeDonors = donors.map((d) => {
         const owner = allUsers.find((u) => u.linkedDonorId === d.id || u.id === d.ownerUserId);
@@ -1924,7 +1985,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           ...d,
           avatarUrl: d.avatarUrl || owner?.avatarUrl || '',
           ownerUserId: d.ownerUserId || owner?.id,
-          nik: isAdmin ? d.nik : `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}`,
+          nik: isAdmin ? d.nik : d.nik ? `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}` : '',
         };
       });
       return jsonResponse({
@@ -1953,28 +2014,48 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         city: string;
         lastDonorDate: string;
         manualByAdmin: boolean;
+        linkToMyAccount: boolean;
       }>;
 
-      const isManualByAdmin = Boolean(b.manualByAdmin);
-      if (isManualByAdmin && currentUser.role !== 'admin') {
+      const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+      const hasExistingCard = Boolean(
+        currentUser.linkedDonorId && donors.some((d) => d.id === currentUser.linkedDonorId)
+      );
+      const wantsPersonalLink =
+        b.manualByAdmin === true
+          ? false
+          : typeof b.linkToMyAccount === 'boolean'
+            ? b.linkToMyAccount
+            : !hasExistingCard;
+
+      if (wantsPersonalLink && hasExistingCard) {
         return jsonResponse(
-          { error: 'Hanya Admin yang dapat menambahkan pendonor manual tanpa akun.' },
-          403
+          { error: 'Akun Anda sudah memiliki Kartu Pendonor pribadi. Nonaktifkan tautan pribadi untuk menambah pendonor direktori.' },
+          400
         );
       }
 
-      const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
-      if (!isManualByAdmin && currentUser.linkedDonorId) {
-        if (donors.some((d) => d.id === currentUser.linkedDonorId)) {
-          return jsonResponse(
-            { error: 'Akun Anda sudah memiliki Kartu Pendonor Digital. Ubah data melalui menu Profil Akun.' },
-            400
-          );
-        }
+      const cleanName = typeof b.name === 'string' ? b.name.trim().slice(0, 100) : '';
+      const cleanPhone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 24) : '';
+      if (cleanName.length < 2 || cleanPhone.replace(/\D/g, '').length < 6) {
+        return jsonResponse(
+          { error: 'Nama pendonor (min. 2 huruf) dan nomor HP aktif wajib diisi.' },
+          400
+        );
       }
 
-      if (!b.name || !b.nik || !/^\d{16}$/.test(b.nik) || !b.dob || !b.weight || b.weight < 45) {
-        return jsonResponse({ error: 'Data pendaftaran pendonor tidak valid.' }, 400);
+      const cleanNik = typeof b.nik === 'string' ? b.nik.trim() : '';
+      if (cleanNik && !/^\d{16}$/.test(cleanNik)) {
+        return jsonResponse({ error: 'Jika diisi, NIK harus tepat 16 digit angka.' }, 400);
+      }
+
+      const parsedWeight = Number(b.weight);
+      const finalWeight = Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : 0;
+      if (finalWeight > 0 && finalWeight < 45) {
+        return jsonResponse(
+          { error: 'Jika diisi, berat badan minimal pendonor adalah 45 kg.' },
+          400
+        );
       }
 
       const normalizedLastDate = b.lastDonorDate ? normalizeDonationDate(b.lastDonorDate) : '';
@@ -1984,20 +2065,21 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
       const todayStr = new Date().toISOString().split('T')[0];
       const newDonor: Donor = {
-        id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        name: b.name.trim().slice(0, 100),
-        nik: b.nik,
-        dob: b.dob,
+        id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}-${randomHex(1).toUpperCase()}`,
+        name: cleanName,
+        nik: cleanNik,
+        dob: typeof b.dob === 'string' ? b.dob.trim() : '',
         gender: b.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
-        weight: Number(b.weight),
+        weight: finalWeight,
         bloodType: BLOOD_TYPES.includes(b.bloodType as BloodType) ? (b.bloodType as BloodType) : 'O+',
-        phone: (b.phone || '').trim().slice(0, 24),
-        city: (b.city || 'Kab. Landak').trim().slice(0, 80),
+        phone: cleanPhone,
+        city: (typeof b.city === 'string' && b.city.trim() ? b.city.trim() : 'Kab. Landak').slice(0, 80),
         lastDonorDate: normalizedLastDate || '',
         donationCount: normalizedLastDate ? 1 : 0,
         registeredAt: todayStr,
-        avatarUrl: isManualByAdmin ? '' : currentUser.avatarUrl || '',
-        ownerUserId: isManualByAdmin ? undefined : currentUser.id,
+        avatarUrl: wantsPersonalLink ? currentUser.avatarUrl || '' : '',
+        ownerUserId: wantsPersonalLink ? currentUser.id : undefined,
+        createdByUserId: currentUser.id,
         donations: normalizedLastDate
           ? [
               {
@@ -2014,7 +2096,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       donors.unshift(newDonor);
       await saveCollection(env, 'donors', donors);
 
-      if (!isManualByAdmin) {
+      if (wantsPersonalLink) {
         currentUser.linkedDonorId = newDonor.id;
         currentUser.name = newDonor.name;
         currentUser.city = newDonor.city;
@@ -2034,11 +2116,106 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           env,
           currentUser.id,
           currentUser.name,
-          'ADMIN_DONOR_MANUAL_CREATE',
-          `Menambahkan pendonor manual ${newDonor.id} (${newDonor.name})`
+          'DONOR_DIRECTORY_CREATE',
+          `Menambahkan pendonor direktori ${newDonor.id} (${newDonor.name})`
         );
       }
       return jsonResponse({ donor: newDonor, user: toPublicUser(currentUser) }, 201);
+    }
+
+    if (method === 'POST' && pathname === '/api/donors/bulk') {
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (!currentUser) {
+        return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      }
+
+      const body = (await request.json().catch(() => ({}))) as {
+        donors?: Array<{
+          name?: unknown;
+          phone?: unknown;
+          city?: unknown;
+          bloodType?: unknown;
+          gender?: unknown;
+        }>;
+        defaultCity?: unknown;
+        defaultBloodType?: unknown;
+      };
+
+      if (!Array.isArray(body.donors) || body.donors.length === 0) {
+        return jsonResponse({ error: 'Daftar pendonor untuk diimpor masih kosong.' }, 400);
+      }
+      if (body.donors.length > 300) {
+        return jsonResponse({ error: 'Maksimal 300 pendonor dalam satu kali impor.' }, 400);
+      }
+
+      const defaultCity =
+        typeof body.defaultCity === 'string' && body.defaultCity.trim()
+          ? body.defaultCity.trim().slice(0, 80)
+          : 'Kab. Landak';
+      const defaultBloodType: BloodType =
+        typeof body.defaultBloodType === 'string' && BLOOD_TYPES.includes(body.defaultBloodType as BloodType)
+          ? (body.defaultBloodType as BloodType)
+          : 'O+';
+
+      const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+      const todayStr = new Date().toISOString().split('T')[0];
+      const created: Donor[] = [];
+      let skippedCount = 0;
+
+      for (const row of body.donors) {
+        const cleanName = typeof row?.name === 'string' ? row.name.trim().slice(0, 100) : '';
+        const cleanPhone = typeof row?.phone === 'string' ? row.phone.trim().slice(0, 24) : '';
+        if (cleanName.length < 2 || cleanPhone.replace(/\D/g, '').length < 6) {
+          skippedCount++;
+          continue;
+        }
+        const cleanCity =
+          typeof row?.city === 'string' && row.city.trim()
+            ? row.city.trim().slice(0, 80)
+            : defaultCity;
+        const rowBlood =
+          typeof row?.bloodType === 'string' && BLOOD_TYPES.includes(row.bloodType as BloodType)
+            ? (row.bloodType as BloodType)
+            : defaultBloodType;
+
+        created.push({
+          id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}-${randomHex(2).toUpperCase()}`,
+          name: cleanName,
+          nik: '',
+          dob: '',
+          gender: row?.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
+          weight: 0,
+          bloodType: rowBlood,
+          phone: cleanPhone,
+          city: cleanCity,
+          lastDonorDate: '',
+          donationCount: 0,
+          registeredAt: todayStr,
+          avatarUrl: '',
+          createdByUserId: currentUser.id,
+          donations: [],
+        });
+      }
+
+      if (created.length === 0) {
+        return jsonResponse(
+          { error: 'Tidak ada baris valid (wajib ada Nama dan Nomor HP aktif).' },
+          400
+        );
+      }
+
+      await saveCollection(env, 'donors', [...created, ...donors]);
+      await appendAuditLog(
+        env,
+        currentUser.id,
+        currentUser.name,
+        'DONOR_BULK_IMPORT',
+        `Mengimpor ${created.length} pendonor ke direktori (dilewati: ${skippedCount})`
+      );
+      return jsonResponse(
+        { createdCount: created.length, skippedCount, donors: created },
+        201
+      );
     }
 
     if (pathname.startsWith('/api/donors/')) {
@@ -2056,12 +2233,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         const isOwner =
           currentUser.linkedDonorId === donor.id ||
           (Boolean(donor.ownerUserId) && donor.ownerUserId === currentUser.id);
-        if (currentUser.role !== 'admin' && !isOwner) {
-          return jsonResponse(
-            { error: 'Hanya pemilik kartu atau Admin yang dapat mengubah data ini.' },
-            403
-          );
-        }
+        const isCreator = Boolean(donor.createdByUserId) && donor.createdByUserId === currentUser.id;
 
         const b = (await request.json().catch(() => ({}))) as Partial<{
           name: string;
@@ -2078,6 +2250,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         }>;
 
         if (b.recordDonationToday || b.recordDonation) {
+          if (currentUser.role !== 'admin' && !isOwner) {
+            return jsonResponse(
+              { error: 'Hanya pemilik kartu atau Admin yang dapat mencatat riwayat donor.' },
+              403
+            );
+          }
           const validDate = normalizeDonationDate(b.donationDate);
           if (!validDate) {
             return jsonResponse({ error: 'Tanggal donor tidak valid (maksimal hari ini).' }, 400);
@@ -2091,8 +2269,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             note: (b.note || 'Donor sukarela').trim().slice(0, 140),
           });
         } else {
+          if (currentUser.role !== 'admin' && !isOwner && !isCreator) {
+            return jsonResponse(
+              { error: 'Hanya pemilik kartu, pembuat data, atau Admin yang dapat mengubah data ini.' },
+              403
+            );
+          }
           if (typeof b.name === 'string' && b.name.trim()) donor.name = b.name.trim().slice(0, 100);
-          if (typeof b.weight === 'number' && b.weight >= 45) donor.weight = b.weight;
+          if (typeof b.weight === 'number' && b.weight >= 0) donor.weight = b.weight;
           if (typeof b.phone === 'string') donor.phone = b.phone.trim().slice(0, 24);
           if (typeof b.city === 'string' && b.city.trim()) donor.city = b.city.trim().slice(0, 80);
           if (typeof b.lastDonorDate === 'string') donor.lastDonorDate = b.lastDonorDate;
@@ -2343,13 +2527,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
               env,
               'SELECT id, timestamp, actor_id as actorId, actor_name as actorName, action, detail FROM audit_logs ORDER BY timestamp DESC LIMIT 120'
             )
-          : [];
+          : memAuditLogs.slice(0, 120);
         const mediaRows = hasD1Config(env)
           ? await queryD1<MediaAssetRow>(
               env,
               'SELECT id, owner_user_id, purpose, filename, mime_type, byte_size, created_at FROM media_assets ORDER BY created_at DESC LIMIT 80'
             )
-          : [];
+          : Array.from(memMedia.values()).slice(0, 80);
 
         return jsonResponse({
           users: users.map(toPublicUser),
@@ -2539,7 +2723,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           }
           const target = await getUserById(env, targetId);
           if (!target) return jsonResponse({ error: 'Pengguna tidak ditemukan.' }, 404);
-          await queryD1(env, 'DELETE FROM users WHERE id = ?', [targetId]);
+          await deleteUserRecord(env, targetId);
           await appendAuditLog(
             env,
             currentUser.id,

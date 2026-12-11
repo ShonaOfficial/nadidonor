@@ -648,16 +648,16 @@ export const EditDonorModal: React.FC<EditDonorModalProps> = ({ donor, onClose, 
             </div>
             <div>
               <label className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Berat Badan (kg) *
+                Berat Badan (kg, opsional)
               </label>
               <input
                 type="number"
-                required
-                min={45}
+                min={0}
                 max={200}
                 step={0.5}
-                value={weight}
-                onChange={(e) => setWeight(parseFloat(e.target.value) || 45)}
+                value={weight || ''}
+                placeholder="Opsional"
+                onChange={(e) => setWeight(e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)}
                 className="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control"
               />
             </div>

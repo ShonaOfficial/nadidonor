@@ -1199,7 +1199,7 @@ app.get('/api/data', (req, res) => {
       ...d,
       avatarUrl: d.avatarUrl || owner?.avatarUrl || '',
       ownerUserId: d.ownerUserId || owner?.id,
-      nik: isAdmin ? d.nik : `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}`,
+      nik: isAdmin ? d.nik : d.nik ? `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}` : '',
     };
   });
 
@@ -1225,29 +1225,46 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
     city: string;
     lastDonorDate: string;
     manualByAdmin: boolean;
+    linkToMyAccount: boolean;
   }>;
-
-  const isManualByAdmin = Boolean(b.manualByAdmin);
-  if (isManualByAdmin && currentUser.role !== 'admin') {
-    res.status(403).json({ error: 'Hanya Admin yang dapat menambahkan pendonor manual tanpa akun.' });
-    return;
-  }
 
   const store = loadStore();
   const ownerRecord = store.users.find((u) => u.id === currentUser.id);
+  const hasExistingCard = Boolean(
+    ownerRecord?.linkedDonorId && store.donors.some((d) => d.id === ownerRecord.linkedDonorId)
+  );
+  const wantsPersonalLink =
+    b.manualByAdmin === true
+      ? false
+      : typeof b.linkToMyAccount === 'boolean'
+        ? b.linkToMyAccount
+        : !hasExistingCard;
 
-  if (!isManualByAdmin && ownerRecord?.linkedDonorId) {
-    const alreadyExists = store.donors.some((d) => d.id === ownerRecord.linkedDonorId);
-    if (alreadyExists) {
-      res.status(400).json({
-        error: 'Akun Anda sudah memiliki Kartu Pendonor Digital. Ubah data melalui menu Profil Akun.',
-      });
-      return;
-    }
+  if (wantsPersonalLink && hasExistingCard) {
+    res.status(400).json({
+      error: 'Akun Anda sudah memiliki Kartu Pendonor pribadi. Nonaktifkan tautan pribadi untuk menambah pendonor direktori.',
+    });
+    return;
   }
 
-  if (!b.name || !b.nik || !/^\d{16}$/.test(b.nik) || !b.dob || !b.weight || b.weight < 45) {
-    res.status(400).json({ error: 'Data pendaftaran pendonor tidak valid.' });
+  const cleanName = typeof b.name === 'string' ? b.name.trim().slice(0, 100) : '';
+  const cleanPhone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 24) : '';
+  const phoneDigits = cleanPhone.replace(/\D/g, '');
+  if (cleanName.length < 2 || phoneDigits.length < 6) {
+    res.status(400).json({ error: 'Nama pendonor (min. 2 huruf) dan nomor HP aktif wajib diisi.' });
+    return;
+  }
+
+  const cleanNik = typeof b.nik === 'string' ? b.nik.trim() : '';
+  if (cleanNik && !/^\d{16}$/.test(cleanNik)) {
+    res.status(400).json({ error: 'Jika diisi, NIK harus tepat 16 digit angka.' });
+    return;
+  }
+
+  const parsedWeight = Number(b.weight);
+  const finalWeight = Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : 0;
+  if (finalWeight > 0 && finalWeight < 45) {
+    res.status(400).json({ error: 'Jika diisi, berat badan minimal pendonor adalah 45 kg.' });
     return;
   }
 
@@ -1258,22 +1275,23 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
   }
 
   const todayStr = new Date().toISOString().split('T')[0];
-  const donorId = `ND-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+  const donorId = `ND-2026-${Math.floor(1000 + Math.random() * 9000)}-${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
   const newDonor: Donor = {
     id: donorId,
-    name: b.name.trim().slice(0, 100),
-    nik: b.nik,
-    dob: b.dob,
+    name: cleanName,
+    nik: cleanNik,
+    dob: typeof b.dob === 'string' ? b.dob.trim() : '',
     gender: b.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
-    weight: Number(b.weight),
+    weight: finalWeight,
     bloodType: BLOOD_TYPES.includes(b.bloodType as BloodType) ? (b.bloodType as BloodType) : 'O+',
-    phone: (b.phone || '').trim().slice(0, 24),
-    city: (b.city || 'Kab. Landak').trim().slice(0, 80),
+    phone: cleanPhone,
+    city: (typeof b.city === 'string' && b.city.trim() ? b.city.trim() : 'Kab. Landak').slice(0, 80),
     lastDonorDate: normalizedLastDate || '',
     donationCount: normalizedLastDate ? 1 : 0,
     registeredAt: todayStr,
-    avatarUrl: isManualByAdmin ? '' : currentUser.avatarUrl || '',
-    ownerUserId: isManualByAdmin ? undefined : currentUser.id,
+    avatarUrl: wantsPersonalLink ? currentUser.avatarUrl || '' : '',
+    ownerUserId: wantsPersonalLink ? currentUser.id : undefined,
+    createdByUserId: currentUser.id,
     donations: normalizedLastDate
       ? [
           {
@@ -1289,7 +1307,7 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
   };
 
   store.donors.unshift(newDonor);
-  if (!isManualByAdmin && ownerRecord) {
+  if (wantsPersonalLink && ownerRecord) {
     ownerRecord.linkedDonorId = newDonor.id;
     ownerRecord.name = newDonor.name;
     ownerRecord.city = newDonor.city;
@@ -1302,14 +1320,108 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
       store,
       currentUser.id,
       currentUser.name,
-      'ADMIN_DONOR_MANUAL_CREATE',
-      `Menambahkan pendonor manual ${newDonor.id} (${newDonor.name})`
+      'DONOR_DIRECTORY_CREATE',
+      `Menambahkan pendonor direktori ${newDonor.id} (${newDonor.name})`
     );
   }
   saveStore(store);
   res.status(201).json({
     donor: newDonor,
     user: ownerRecord ? toPublicUser(ownerRecord) : undefined,
+  });
+});
+
+app.post('/api/donors/bulk', requireOriginForMutation, requireAuth, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const body = req.body as {
+    donors?: Array<{
+      name?: unknown;
+      phone?: unknown;
+      city?: unknown;
+      bloodType?: unknown;
+      gender?: unknown;
+    }>;
+    defaultCity?: unknown;
+    defaultBloodType?: unknown;
+  };
+
+  if (!Array.isArray(body.donors) || body.donors.length === 0) {
+    res.status(400).json({ error: 'Daftar pendonor untuk diimpor masih kosong.' });
+    return;
+  }
+  if (body.donors.length > 300) {
+    res.status(400).json({ error: 'Maksimal 300 pendonor dalam satu kali impor.' });
+    return;
+  }
+
+  const defaultCity =
+    typeof body.defaultCity === 'string' && body.defaultCity.trim()
+      ? body.defaultCity.trim().slice(0, 80)
+      : 'Kab. Landak';
+  const defaultBloodType: BloodType =
+    typeof body.defaultBloodType === 'string' && BLOOD_TYPES.includes(body.defaultBloodType as BloodType)
+      ? (body.defaultBloodType as BloodType)
+      : 'O+';
+
+  const store = loadStore();
+  const todayStr = new Date().toISOString().split('T')[0];
+  const created: Donor[] = [];
+  let skippedCount = 0;
+
+  for (const row of body.donors) {
+    const cleanName = typeof row?.name === 'string' ? row.name.trim().slice(0, 100) : '';
+    const cleanPhone = typeof row?.phone === 'string' ? row.phone.trim().slice(0, 24) : '';
+    if (cleanName.length < 2 || cleanPhone.replace(/\D/g, '').length < 6) {
+      skippedCount++;
+      continue;
+    }
+    const cleanCity =
+      typeof row?.city === 'string' && row.city.trim()
+        ? row.city.trim().slice(0, 80)
+        : defaultCity;
+    const rowBlood =
+      typeof row?.bloodType === 'string' && BLOOD_TYPES.includes(row.bloodType as BloodType)
+        ? (row.bloodType as BloodType)
+        : defaultBloodType;
+
+    const newDonor: Donor = {
+      id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      name: cleanName,
+      nik: '',
+      dob: '',
+      gender: row?.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
+      weight: 0,
+      bloodType: rowBlood,
+      phone: cleanPhone,
+      city: cleanCity,
+      lastDonorDate: '',
+      donationCount: 0,
+      registeredAt: todayStr,
+      avatarUrl: '',
+      createdByUserId: currentUser.id,
+      donations: [],
+    };
+    created.push(newDonor);
+  }
+
+  if (created.length === 0) {
+    res.status(400).json({ error: 'Tidak ada baris valid (wajib ada Nama dan Nomor HP aktif).' });
+    return;
+  }
+
+  store.donors = [...created, ...store.donors];
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'DONOR_BULK_IMPORT',
+    `Mengimpor ${created.length} pendonor ke direktori (dilewati: ${skippedCount})`
+  );
+  saveStore(store);
+  res.status(201).json({
+    createdCount: created.length,
+    skippedCount,
+    donors: created,
   });
 });
 
@@ -1324,10 +1436,7 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
   const isOwner =
     currentUser.linkedDonorId === donor.id ||
     (Boolean(donor.ownerUserId) && donor.ownerUserId === currentUser.id);
-  if (currentUser.role !== 'admin' && !isOwner) {
-    res.status(403).json({ error: 'Hanya pemilik kartu atau Admin yang dapat mengubah data ini.' });
-    return;
-  }
+  const isCreator = Boolean(donor.createdByUserId) && donor.createdByUserId === currentUser.id;
 
   const b = req.body as Partial<{
     name: string;
@@ -1344,6 +1453,10 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
   }>;
 
   if (b.recordDonationToday || b.recordDonation) {
+    if (currentUser.role !== 'admin' && !isOwner) {
+      res.status(403).json({ error: 'Hanya pemilik kartu atau Admin yang dapat mencatat riwayat donor.' });
+      return;
+    }
     const validDate = normalizeDonationDate(b.donationDate);
     if (!validDate) {
       res.status(400).json({ error: 'Tanggal donor tidak valid (maksimal hari ini).' });
@@ -1358,8 +1471,12 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
       note: (b.note || 'Donor sukarela').trim().slice(0, 140),
     });
   } else {
+    if (currentUser.role !== 'admin' && !isOwner && !isCreator) {
+      res.status(403).json({ error: 'Hanya pemilik kartu, pembuat data, atau Admin yang dapat mengubah data ini.' });
+      return;
+    }
     if (typeof b.name === 'string' && b.name.trim()) donor.name = b.name.trim().slice(0, 100);
-    if (typeof b.weight === 'number' && b.weight >= 45) donor.weight = b.weight;
+    if (typeof b.weight === 'number' && b.weight >= 0) donor.weight = b.weight;
     if (typeof b.phone === 'string') donor.phone = b.phone.trim().slice(0, 24);
     if (typeof b.city === 'string' && b.city.trim()) donor.city = b.city.trim().slice(0, 80);
     if (typeof b.lastDonorDate === 'string') donor.lastDonorDate = b.lastDonorDate;

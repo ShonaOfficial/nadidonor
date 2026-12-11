@@ -438,13 +438,13 @@ export const KartuView: React.FC<KartuViewProps> = ({
               <div className="flex justify-between">
                 <dt style={{ color: 'var(--text-muted)' }}>NIK Terdaftar</dt>
                 <dd className="font-bold tabular-nums">
-                  {donor.nik.replace(/(\d{6})(\d{6})(\d{4})/, '$1-$2-$3')}
+                  {donor.nik ? donor.nik.replace(/(\d{6})(\d{6})(\d{4})/, '$1-$2-$3') : 'Opsional (Belum diisi)'}
                 </dd>
               </div>
               <div className="flex justify-between">
                 <dt style={{ color: 'var(--text-muted)' }}>Biometrik</dt>
                 <dd className="font-bold tabular-nums">
-                  {donor.weight} kg / {age ?? '-'} thn ({donor.gender})
+                  {donor.weight > 0 ? `${donor.weight} kg` : '- kg'} / {age !== null ? `${age} thn` : '- thn'} ({donor.gender || 'Laki-laki'})
                 </dd>
               </div>
               <div className="flex justify-between">

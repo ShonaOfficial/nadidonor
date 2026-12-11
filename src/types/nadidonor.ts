@@ -86,6 +86,7 @@ export interface Donor {
   registeredAt: string;
   avatarUrl?: string;
   ownerUserId?: string;
+  createdByUserId?: string;
   donations?: DonationRecord[];
 }
 

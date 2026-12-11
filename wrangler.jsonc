@@ -2,6 +2,7 @@
   "name": "nadidonor",
   "main": "./worker.ts",
   "compatibility_date": "2026-12-08",
+  "keep_vars": true,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
