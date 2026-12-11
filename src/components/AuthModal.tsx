@@ -181,7 +181,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (!contentType.includes('application/json')) {
         setGoogleLoading(false);
         setErrorMsg(
-          'Endpoint autentikasi backend belum aktif di domain ini. Pastikan folder functions/ terunggah ke Cloudflare Pages.'
+          'Endpoint autentikasi backend belum aktif di domain ini. Pastikan Worker backend (wrangler.jsonc & worker.ts) sudah terdeploy.'
         );
         return;
       }
