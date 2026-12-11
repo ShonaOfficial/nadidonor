@@ -1,0 +1,1953 @@
+import {
+  BLOOD_TYPES,
+  DEFAULT_DONORS,
+  DEFAULT_REQUESTS,
+  DEFAULT_STOCK_DATA,
+  UTD_LIST,
+} from '../src/constants/nadidonor';
+import type {
+  BloodRequest,
+  BloodStockItem,
+  BloodType,
+  BookingTicket,
+  Donor,
+  UrgencyLevel,
+} from '../src/types/nadidonor';
+
+interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
+  run(): Promise<{ success: boolean }>;
+}
+
+interface D1DatabaseBinding {
+  prepare(query: string): D1PreparedStatement;
+}
+
+interface PagesEnv {
+  DB?: D1DatabaseBinding;
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  APP_URL?: string;
+  ALLOWED_ORIGINS?: string;
+  SESSION_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_D1_DATABASE_ID?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+  VITE_CLOUDFLARE_TURNSTILE_SITE_KEY?: string;
+  CLOUDFLARE_TURNSTILE_SECRET_KEY?: string;
+  GARISKODE_API_KEY?: string;
+  ADMIN_EMAIL?: string;
+  ADMIN_PASSCODE?: string;
+}
+
+interface PagesContext {
+  request: Request;
+  env: PagesEnv;
+}
+
+type AuthProvider = 'google' | 'email';
+type UserRole = 'user' | 'admin';
+type UserStatus = 'active' | 'suspended';
+type MediaPurpose = 'avatar' | 'request_doc' | 'general';
+
+interface WorkerUser {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl: string;
+  role: UserRole;
+  status: UserStatus;
+  provider: AuthProvider;
+  passwordHash?: string;
+  bloodType?: BloodType;
+  phone?: string;
+  city?: string;
+  linkedDonorId?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt: string;
+}
+
+interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  actorName: string;
+  action: string;
+  detail: string;
+}
+
+interface MediaAssetRow {
+  id: string;
+  owner_user_id: string;
+  purpose: MediaPurpose;
+  filename: string;
+  mime_type: 'image/png' | 'image/jpeg' | 'image/webp';
+  byte_size: number;
+  data_base64: string;
+  created_at: string;
+}
+
+const SESSION_COOKIE_NAME = 'oauth_session';
+const STATE_COOKIE_NAME = 'oauth_state_nonce';
+const SESSION_TTL_SEC = 7 * 24 * 60 * 60;
+const STATE_TTL_SEC = 10 * 60;
+const DEFAULT_TRUSTED_ORIGINS = [
+  'https://nadidonor.my.id',
+  'https://www.nadidonor.my.id',
+];
+
+let schemaReady = false;
+const qrCache = new Map<string, { bytes: Uint8Array<ArrayBuffer>; expiresAt: number }>();
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  const clean = hex.trim();
+  const out = new Uint8Array(new ArrayBuffer(clean.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlDecode(str: string): Uint8Array<ArrayBuffer> | null {
+  try {
+    const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+    const binary = atob(padded);
+    const out = new Uint8Array(new ArrayBuffer(binary.length));
+    for (let i = 0; i < binary.length; i++) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(b64);
+  const out = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function randomHex(byteCount: number): string {
+  const buf = new Uint8Array(byteCount);
+  crypto.getRandomValues(buf);
+  return bytesToHex(buf);
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(value));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function getSigningSecret(env: PagesEnv): string {
+  return (
+    env.SESSION_SECRET ||
+    env.GOOGLE_CLIENT_SECRET ||
+    env.CLOUDFLARE_API_TOKEN ||
+    env.ADMIN_PASSCODE ||
+    env.GARISKODE_API_KEY ||
+    'nadidonor-pages-fallback-secret-rotate-in-env'
+  );
+}
+
+async function importHmacKey(secret: string): Promise<CryptoKey> {
+  const keyDigest = await crypto.subtle.digest(
+    'SHA-256',
+    textEncoder.encode(`nadidonor-hmac:${secret}`)
+  );
+  return crypto.subtle.importKey(
+    'raw',
+    keyDigest,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify']
+  );
+}
+
+async function signPayloadToken(payload: unknown, env: PagesEnv): Promise<string> {
+  const body = base64UrlEncode(textEncoder.encode(JSON.stringify(payload)));
+  const key = await importHmacKey(getSigningSecret(env));
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, textEncoder.encode(body)));
+  return `${body}.${base64UrlEncode(sig)}`;
+}
+
+async function verifyPayloadToken<T>(token: string | undefined, env: PagesEnv): Promise<T | null> {
+  if (!token) return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const body = token.slice(0, dotIdx);
+  const sigBytes = base64UrlDecode(token.slice(dotIdx + 1));
+  if (!sigBytes) return null;
+
+  const key = await importHmacKey(getSigningSecret(env));
+  const ok = await crypto.subtle.verify('HMAC', key, sigBytes, textEncoder.encode(body));
+  if (!ok) return null;
+
+  const decoded = base64UrlDecode(body);
+  if (!decoded) return null;
+  try {
+    return JSON.parse(textDecoder.decode(decoded)) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const iterations = 100_000;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    textEncoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    key,
+    256
+  );
+  return `pbkdf2:${iterations}:${bytesToHex(salt)}:${bytesToHex(new Uint8Array(bits))}`;
+}
+
+async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+  if (!storedHash.startsWith('pbkdf2:')) return false;
+  const parts = storedHash.split(':');
+  if (parts.length !== 4) return false;
+  const iterations = Number(parts[1]);
+  const saltHex = parts[2];
+  const expectedHex = parts[3];
+  if (!Number.isFinite(iterations) || iterations < 1000 || !saltHex || !expectedHex) {
+    return false;
+  }
+  const salt = hexToBytes(saltHex);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    textEncoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    key,
+    256
+  );
+  return timingSafeEqualStr(bytesToHex(new Uint8Array(bits)), expectedHex);
+}
+
+// =========================================================================
+// D1 ADAPTER (Supports Cloudflare Pages DB binding OR REST API env vars)
+// =========================================================================
+
+function hasD1Config(env: PagesEnv): boolean {
+  if (env.DB) return true;
+  const acct = (env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+  const dbId = (env.CLOUDFLARE_D1_DATABASE_ID || '').trim();
+  const tok = (env.CLOUDFLARE_API_TOKEN || '').trim();
+  return (
+    /^[a-f0-9]{16,64}$/i.test(acct) &&
+    /^[a-f0-9-]{16,64}$/i.test(dbId) &&
+    tok.length > 0
+  );
+}
+
+async function queryD1<T = Record<string, unknown>>(
+  env: PagesEnv,
+  sql: string,
+  params: unknown[] = []
+): Promise<T[]> {
+  if (env.DB) {
+    const stmt = env.DB.prepare(sql);
+    const bound = params.length > 0 ? stmt.bind(...params) : stmt;
+    const res = await bound.all<T>();
+    return res.results ?? [];
+  }
+
+  const acct = (env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+  const dbId = (env.CLOUDFLARE_D1_DATABASE_ID || '').trim();
+  const tok = (env.CLOUDFLARE_API_TOKEN || '').trim();
+  if (!acct || !dbId || !tok) {
+    throw new Error('Cloudflare D1 belum dikonfigurasi pada environment Cloudflare Pages.');
+  }
+
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${acct}/d1/database/${dbId}/query`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${tok}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ sql, params }),
+  });
+
+  const payload = (await resp.json().catch(() => null)) as {
+    success?: boolean;
+    errors?: Array<{ message?: string }>;
+    result?: Array<{ results?: T[] }>;
+  } | null;
+
+  if (!resp.ok || !payload?.success) {
+    const msg =
+      payload?.errors?.map((e) => e.message).filter(Boolean).join('; ') || `HTTP ${resp.status}`;
+    throw new Error(`Cloudflare D1 error: ${msg}`);
+  }
+  return payload.result?.[0]?.results ?? [];
+}
+
+async function ensureD1Schema(env: PagesEnv): Promise<void> {
+  if (!hasD1Config(env) || schemaReady) return;
+
+  await queryD1(
+    env,
+    `CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT UNIQUE NOT NULL,
+      avatar_url TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'user',
+      status TEXT NOT NULL DEFAULT 'active',
+      provider TEXT NOT NULL DEFAULT 'email',
+      password_hash TEXT,
+      blood_type TEXT,
+      phone TEXT,
+      city TEXT,
+      linked_donor_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      last_login_at TEXT NOT NULL
+    )`
+  );
+
+  await queryD1(
+    env,
+    `CREATE TABLE IF NOT EXISTS media_assets (
+      id TEXT PRIMARY KEY,
+      owner_user_id TEXT NOT NULL,
+      purpose TEXT NOT NULL DEFAULT 'avatar',
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      byte_size INTEGER NOT NULL,
+      data_base64 TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`
+  );
+
+  await queryD1(
+    env,
+    `CREATE TABLE IF NOT EXISTS app_collections (
+      collection_key TEXT PRIMARY KEY,
+      json_data TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`
+  );
+
+  await queryD1(
+    env,
+    `CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      timestamp TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      action TEXT NOT NULL,
+      detail TEXT NOT NULL
+    )`
+  );
+
+  schemaReady = true;
+}
+
+// =========================================================================
+// COOKIES, CORS ORIGIN & HELPERS
+// =========================================================================
+
+function parseCookies(request: Request): Record<string, string> {
+  const header = request.headers.get('cookie') || '';
+  const map: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      map[k] = decodeURIComponent(v);
+    } catch {
+      map[k] = v;
+    }
+  }
+  return map;
+}
+
+function buildCookieHeader(
+  name: string,
+  value: string,
+  opts: { maxAge?: number; path?: string }
+): string {
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    `Path=${opts.path || '/'}`,
+    'HttpOnly',
+    'Secure',
+    'SameSite=None',
+  ];
+  if (typeof opts.maxAge === 'number') {
+    parts.push(`Max-Age=${opts.maxAge}`);
+  }
+  return parts.join('; ');
+}
+
+function isAllowedOrigin(request: Request, env: PagesEnv): boolean {
+  const originHeader = request.headers.get('origin');
+  if (!originHeader) return false;
+  try {
+    const reqOrigin = new URL(request.url).origin;
+    const parsedOrigin = new URL(originHeader).origin;
+    if (parsedOrigin === reqOrigin) return true;
+    if (DEFAULT_TRUSTED_ORIGINS.includes(parsedOrigin)) return true;
+    if (env.APP_URL && env.APP_URL !== 'MY_APP_URL') {
+      if (parsedOrigin === new URL(env.APP_URL).origin) return true;
+    }
+    if (env.ALLOWED_ORIGINS) {
+      for (const item of env.ALLOWED_ORIGINS.split(',')) {
+        if (item.trim() && parsedOrigin === new URL(item.trim()).origin) return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function jsonResponse(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
+  const headers = new Headers(extraHeaders);
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function sanitizeAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed === '') return '';
+  if (trimmed.length > 520_000) return null;
+  if (/^\/api\/media\/[a-zA-Z0-9_-]{8,64}$/.test(trimmed)) return trimmed;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function verifyImageMagicBytes(
+  bytes: Uint8Array,
+  declaredMime: 'image/png' | 'image/jpeg' | 'image/webp'
+): boolean {
+  if (bytes.length < 12) return false;
+  if (declaredMime === 'image/png') {
+    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (declaredMime === 'image/jpeg') {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (declaredMime === 'image/webp') {
+    return (
+      textDecoder.decode(bytes.subarray(0, 4)) === 'RIFF' &&
+      textDecoder.decode(bytes.subarray(8, 12)) === 'WEBP'
+    );
+  }
+  return false;
+}
+
+function renderOAuthCallbackHtml(success: boolean, errorMessage?: string): string {
+  const payload = success
+    ? { type: 'OAUTH_AUTH_SUCCESS' }
+    : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Authentication failed' };
+  const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const statusText = success
+    ? 'Autentikasi berhasil. Jendela ini akan tertutup otomatis.'
+    : 'Autentikasi gagal. Silakan tutup jendela ini dan coba lagi.';
+
+  return `<!doctype html>
+<html lang="id">
+  <head><meta charset="utf-8" /><title>NadiDonor Auth Callback</title></head>
+  <body style="font-family: system-ui, sans-serif; padding: 24px; text-align: center;">
+    <script>
+      (function () {
+        var msg = ${safeJson};
+        if (window.opener) {
+          window.opener.postMessage(msg, window.location.origin);
+          window.close();
+        } else {
+          window.location.href = '/';
+        }
+      })();
+    </script>
+    <p>${statusText}</p>
+  </body>
+</html>`;
+}
+
+// =========================================================================
+// D1 REPOSITORY FUNCTIONS
+// =========================================================================
+
+function mapUserRow(r: Record<string, unknown>): WorkerUser {
+  return {
+    id: String(r['id']),
+    name: String(r['name']),
+    email: String(r['email']),
+    avatarUrl: String(r['avatar_url'] || ''),
+    role: r['role'] === 'admin' ? 'admin' : 'user',
+    status: r['status'] === 'suspended' ? 'suspended' : 'active',
+    provider: r['provider'] === 'google' ? 'google' : 'email',
+    passwordHash: r['password_hash'] ? String(r['password_hash']) : undefined,
+    bloodType: r['blood_type'] ? (String(r['blood_type']) as BloodType) : undefined,
+    phone: r['phone'] ? String(r['phone']) : '',
+    city: r['city'] ? String(r['city']) : '',
+    linkedDonorId: r['linked_donor_id'] ? String(r['linked_donor_id']) : undefined,
+    createdAt: String(r['created_at']),
+    updatedAt: String(r['updated_at']),
+    lastLoginAt: String(r['last_login_at']),
+  };
+}
+
+function toPublicUser(u: WorkerUser) {
+  const { passwordHash: _ignored, ...rest } = u;
+  return rest;
+}
+
+async function listUsers(env: PagesEnv): Promise<WorkerUser[]> {
+  if (!hasD1Config(env)) return [];
+  await ensureD1Schema(env);
+  const rows = await queryD1(env, 'SELECT * FROM users ORDER BY created_at DESC');
+  return rows.map(mapUserRow);
+}
+
+async function getUserById(env: PagesEnv, id: string): Promise<WorkerUser | null> {
+  if (!hasD1Config(env)) return null;
+  await ensureD1Schema(env);
+  const rows = await queryD1(env, 'SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
+  return rows[0] ? mapUserRow(rows[0]) : null;
+}
+
+async function getUserByEmail(env: PagesEnv, email: string): Promise<WorkerUser | null> {
+  if (!hasD1Config(env)) return null;
+  await ensureD1Schema(env);
+  const rows = await queryD1(env, 'SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1', [
+    email,
+  ]);
+  return rows[0] ? mapUserRow(rows[0]) : null;
+}
+
+async function upsertUser(env: PagesEnv, user: WorkerUser): Promise<void> {
+  await ensureD1Schema(env);
+  await queryD1(
+    env,
+    `INSERT INTO users (
+      id, name, email, avatar_url, role, status, provider, password_hash,
+      blood_type, phone, city, linked_donor_id, created_at, updated_at, last_login_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      email = excluded.email,
+      avatar_url = excluded.avatar_url,
+      role = excluded.role,
+      status = excluded.status,
+      provider = excluded.provider,
+      password_hash = excluded.password_hash,
+      blood_type = excluded.blood_type,
+      phone = excluded.phone,
+      city = excluded.city,
+      linked_donor_id = excluded.linked_donor_id,
+      updated_at = excluded.updated_at,
+      last_login_at = excluded.last_login_at`,
+    [
+      user.id,
+      user.name,
+      user.email,
+      user.avatarUrl || '',
+      user.role,
+      user.status,
+      user.provider,
+      user.passwordHash ?? null,
+      user.bloodType ?? null,
+      user.phone ?? null,
+      user.city ?? null,
+      user.linkedDonorId ?? null,
+      user.createdAt,
+      user.updatedAt,
+      user.lastLoginAt,
+    ]
+  );
+}
+
+async function getCollection<T>(env: PagesEnv, key: string, fallback: T): Promise<T> {
+  if (!hasD1Config(env)) return structuredClone(fallback);
+  await ensureD1Schema(env);
+  const rows = await queryD1<{ json_data: string }>(
+    env,
+    'SELECT json_data FROM app_collections WHERE collection_key = ? LIMIT 1',
+    [key]
+  );
+  if (!rows[0]) {
+    const initial = structuredClone(fallback);
+    await saveCollection(env, key, initial);
+    return initial;
+  }
+  try {
+    return JSON.parse(rows[0].json_data) as T;
+  } catch {
+    return structuredClone(fallback);
+  }
+}
+
+async function saveCollection(env: PagesEnv, key: string, data: unknown): Promise<void> {
+  await ensureD1Schema(env);
+  await queryD1(
+    env,
+    `INSERT INTO app_collections (collection_key, json_data, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(collection_key) DO UPDATE SET
+       json_data = excluded.json_data,
+       updated_at = excluded.updated_at`,
+    [key, JSON.stringify(data), new Date().toISOString()]
+  );
+}
+
+async function appendAuditLog(
+  env: PagesEnv,
+  actorId: string,
+  actorName: string,
+  action: string,
+  detail: string
+): Promise<void> {
+  if (!hasD1Config(env)) return;
+  await ensureD1Schema(env);
+  await queryD1(
+    env,
+    `INSERT INTO audit_logs (id, timestamp, actor_id, actor_name, action, detail)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`LOG-${randomHex(4).toUpperCase()}`, new Date().toISOString(), actorId, actorName, action, detail]
+  );
+}
+
+async function getAuthenticatedUser(request: Request, env: PagesEnv): Promise<WorkerUser | null> {
+  const cookies = parseCookies(request);
+  const token = cookies[SESSION_COOKIE_NAME];
+  const session = await verifyPayloadToken<{ uid?: string; exp?: number }>(token, env);
+  if (!session?.uid || !session.exp || session.exp < Math.floor(Date.now() / 1000)) {
+    return null;
+  }
+  const user = await getUserById(env, session.uid);
+  if (!user || user.status === 'suspended') return null;
+  return user;
+}
+
+async function verifyTurnstileToken(
+  env: PagesEnv,
+  token: string | undefined,
+  remoteIp: string | null
+): Promise<boolean> {
+  const secret = (env.CLOUDFLARE_TURNSTILE_SECRET_KEY || '').trim();
+  if (!secret) return true;
+  if (!token) return false;
+  try {
+    const form = new URLSearchParams();
+    form.append('secret', secret);
+    form.append('response', token);
+    if (remoteIp) form.append('remoteip', remoteIp);
+    const resp = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body: form,
+    });
+    const data = (await resp.json()) as { success?: boolean };
+    return Boolean(data.success);
+  } catch {
+    return false;
+  }
+}
+
+// =========================================================================
+// MAIN ROUTE DISPATCHER
+// =========================================================================
+
+export async function onRequest(context: PagesContext): Promise<Response> {
+  const { request, env } = context;
+  const url = new URL(request.url);
+  const pathname = url.pathname;
+  const method = request.method.toUpperCase();
+
+  // Pass through all non-API & non-OAuth-callback static assets to Cloudflare Pages
+  const isApi = pathname.startsWith('/api/');
+  const isGoogleCallback =
+    pathname === '/auth/callback/google' || pathname === '/auth/callback/google/';
+  if (!isApi && !isGoogleCallback) {
+    return env.ASSETS.fetch(request);
+  }
+
+  // Origin check for mutating API routes
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method) && !isAllowedOrigin(request, env)) {
+    return jsonResponse({ error: 'Permintaan ditolak: Origin tidak valid.' }, 403);
+  }
+
+  try {
+    // ---------------------------------------------------------------------
+    // AUTH CONFIG & STATUS
+    // ---------------------------------------------------------------------
+    if (method === 'GET' && pathname === '/api/auth/config') {
+      let hasAdmin = false;
+      if (hasD1Config(env)) {
+        try {
+          await ensureD1Schema(env);
+          const rows = await queryD1<{ id: string }>(
+            env,
+            "SELECT id FROM users WHERE role = 'admin' LIMIT 1"
+          );
+          hasAdmin = rows.length > 0;
+        } catch {
+          hasAdmin = false;
+        }
+      }
+      return jsonResponse({
+        googleConfigured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+        d1Configured: hasD1Config(env),
+        qrConfigured: Boolean((env.GARISKODE_API_KEY || '').trim()),
+        turnstileSiteKey: env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '',
+        turnstileEnforced: Boolean(env.CLOUDFLARE_TURNSTILE_SECRET_KEY),
+        hasAdmin,
+        adminPasscodeEnvConfigured: Boolean(env.ADMIN_PASSCODE),
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/auth/status') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return jsonResponse({ authenticated: false, user: null });
+      return jsonResponse({ authenticated: true, user: toPublicUser(user) });
+    }
+
+    // ---------------------------------------------------------------------
+    // GOOGLE OAUTH 2.0
+    // ---------------------------------------------------------------------
+    if (method === 'GET' && pathname === '/api/auth/google/url') {
+      const clientId = (env.GOOGLE_CLIENT_ID || '').trim();
+      const clientSecret = (env.GOOGLE_CLIENT_SECRET || '').trim();
+      if (!clientId || !clientSecret) {
+        return jsonResponse(
+          { error: 'GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET belum dikonfigurasi di Cloudflare Pages.' },
+          500
+        );
+      }
+      if (!hasD1Config(env)) {
+        return jsonResponse(
+          { error: 'Database Cloudflare D1 belum terhubung di environment Cloudflare Pages.' },
+          503
+        );
+      }
+
+      const redirectUri = `${url.origin}/auth/callback/google`;
+      const nonce = randomHex(32);
+      const state = await signPayloadToken(
+        {
+          nonceHash: await sha256Hex(nonce),
+          redirectUri,
+          exp: Math.floor(Date.now() / 1000) + STATE_TTL_SEC,
+        },
+        env
+      );
+
+      const authParams = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        response_type: 'code',
+        scope: 'openid email profile',
+        access_type: 'online',
+        prompt: 'select_account',
+        state,
+      });
+
+      const headers = new Headers();
+      headers.append(
+        'Set-Cookie',
+        buildCookieHeader(STATE_COOKIE_NAME, nonce, {
+          maxAge: STATE_TTL_SEC,
+          path: '/auth/callback/google',
+        })
+      );
+
+      return jsonResponse(
+        { url: `https://accounts.google.com/o/oauth2/v2/auth?${authParams.toString()}` },
+        200,
+        headers
+      );
+    }
+
+    if (method === 'GET' && isGoogleCallback) {
+      const error = url.searchParams.get('error');
+      const code = url.searchParams.get('code');
+      const stateToken = url.searchParams.get('state') || undefined;
+      const cookies = parseCookies(request);
+      const stateNonce = cookies[STATE_COOKIE_NAME];
+
+      const clearStateCookie = buildCookieHeader(STATE_COOKIE_NAME, '', {
+        maxAge: 0,
+        path: '/auth/callback/google',
+      });
+
+      const verifiedState = await verifyPayloadToken<{
+        nonceHash?: string;
+        redirectUri?: string;
+        exp?: number;
+      }>(stateToken, env);
+
+      const nonceMatches =
+        Boolean(verifiedState?.nonceHash) &&
+        Boolean(stateNonce) &&
+        timingSafeEqualStr(verifiedState!.nonceHash!, await sha256Hex(stateNonce!));
+
+      if (
+        error ||
+        !code ||
+        !verifiedState?.redirectUri ||
+        !verifiedState.exp ||
+        verifiedState.exp < Math.floor(Date.now() / 1000) ||
+        !nonceMatches
+      ) {
+        return new Response(renderOAuthCallbackHtml(false, error || 'Invalid OAuth state'), {
+          status: 400,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Set-Cookie': clearStateCookie,
+          },
+        });
+      }
+
+      const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: (env.GOOGLE_CLIENT_ID || '').trim(),
+          client_secret: (env.GOOGLE_CLIENT_SECRET || '').trim(),
+          code,
+          redirect_uri: verifiedState.redirectUri,
+        }),
+      });
+      const tokenData = (await tokenResp.json().catch(() => ({}))) as {
+        access_token?: string;
+      };
+      if (!tokenResp.ok || !tokenData.access_token) {
+        return new Response(renderOAuthCallbackHtml(false, 'Google token exchange failed'), {
+          status: 500,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Set-Cookie': clearStateCookie,
+          },
+        });
+      }
+
+      const userInfoResp = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      const profile = (await userInfoResp.json().catch(() => ({}))) as {
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+        picture?: string;
+      };
+      if (!userInfoResp.ok || !profile.email) {
+        return new Response(renderOAuthCallbackHtml(false, 'Gagal membaca profil akun Google'), {
+          status: 500,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Set-Cookie': clearStateCookie,
+          },
+        });
+      }
+
+      const normalizedEmail = profile.email.trim().toLowerCase();
+      const now = new Date().toISOString();
+      const adminEmailEnv = env.ADMIN_EMAIL?.trim().toLowerCase();
+      const shouldBeAdminByEnv = Boolean(
+        adminEmailEnv && profile.email_verified && normalizedEmail === adminEmailEnv
+      );
+
+      let user = await getUserByEmail(env, normalizedEmail);
+      if (user) {
+        user.name = user.name || profile.name || normalizedEmail.split('@')[0];
+        if (!user.avatarUrl && profile.picture) {
+          user.avatarUrl = sanitizeAvatarUrl(profile.picture) || '';
+        }
+        if (shouldBeAdminByEnv) user.role = 'admin';
+        user.lastLoginAt = now;
+        user.updatedAt = now;
+        await upsertUser(env, user);
+        await appendAuditLog(env, user.id, user.name, 'OAUTH_LOGIN', 'Masuk via google');
+      } else {
+        const existing = await listUsers(env);
+        const isFirstUser = existing.length === 0 && !env.ADMIN_PASSCODE;
+        user = {
+          id: `USR-${randomHex(4).toUpperCase()}`,
+          name: (profile.name || normalizedEmail.split('@')[0]).trim(),
+          email: normalizedEmail,
+          avatarUrl: sanitizeAvatarUrl(profile.picture) || '',
+          role: shouldBeAdminByEnv || isFirstUser ? 'admin' : 'user',
+          status: 'active',
+          provider: 'google',
+          createdAt: now,
+          updatedAt: now,
+          lastLoginAt: now,
+        };
+        await upsertUser(env, user);
+        await appendAuditLog(
+          env,
+          user.id,
+          user.name,
+          'OAUTH_REGISTER',
+          `Registrasi akun baru via google (${user.role})`
+        );
+      }
+
+      if (user.status === 'suspended') {
+        return new Response(
+          renderOAuthCallbackHtml(false, 'Akun Anda sedang dinonaktifkan oleh Admin.'),
+          {
+            status: 403,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Set-Cookie': clearStateCookie,
+            },
+          }
+        );
+      }
+
+      const sessionToken = await signPayloadToken(
+        { uid: user.id, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC },
+        env
+      );
+      const headers = new Headers();
+      headers.set('Content-Type', 'text/html; charset=utf-8');
+      headers.append('Set-Cookie', clearStateCookie);
+      headers.append(
+        'Set-Cookie',
+        buildCookieHeader(SESSION_COOKIE_NAME, sessionToken, { maxAge: SESSION_TTL_SEC, path: '/' })
+      );
+      return new Response(renderOAuthCallbackHtml(true), { status: 200, headers });
+    }
+
+    // ---------------------------------------------------------------------
+    // EMAIL + PASSWORD AUTH
+    // ---------------------------------------------------------------------
+    if (method === 'POST' && pathname === '/api/auth/register') {
+      if (!hasD1Config(env)) {
+        return jsonResponse({ error: 'Database Cloudflare D1 belum terhubung.' }, 503);
+      }
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const name = typeof body['name'] === 'string' ? body['name'].trim() : '';
+      const email = typeof body['email'] === 'string' ? body['email'].trim().toLowerCase() : '';
+      const password = typeof body['password'] === 'string' ? body['password'] : '';
+      const turnstileToken =
+        typeof body['turnstileToken'] === 'string' ? body['turnstileToken'] : undefined;
+
+      if (name.length < 2 || name.length > 80) {
+        return jsonResponse({ error: 'Nama lengkap minimal 2 karakter (maks. 80).' }, 400);
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonResponse({ error: 'Format email tidak valid.' }, 400);
+      }
+      if (password.length < 6 || password.length > 128) {
+        return jsonResponse({ error: 'Kata sandi minimal 6 karakter.' }, 400);
+      }
+
+      const turnstileOk = await verifyTurnstileToken(
+        env,
+        turnstileToken,
+        request.headers.get('cf-connecting-ip')
+      );
+      if (!turnstileOk) {
+        return jsonResponse(
+          { error: 'Verifikasi Cloudflare Turnstile gagal atau belum diselesaikan.' },
+          400
+        );
+      }
+
+      const existingUser = await getUserByEmail(env, email);
+      if (existingUser) {
+        return jsonResponse({ error: 'Email tersebut sudah terdaftar. Silakan masuk.' }, 409);
+      }
+
+      const users = await listUsers(env);
+      const now = new Date().toISOString();
+      const bloodType =
+        typeof body['bloodType'] === 'string' && BLOOD_TYPES.includes(body['bloodType'] as BloodType)
+          ? (body['bloodType'] as BloodType)
+          : 'O+';
+      const isFirstUser = users.length === 0 && !env.ADMIN_PASSCODE;
+
+      const newUser: WorkerUser = {
+        id: `USR-${randomHex(4).toUpperCase()}`,
+        name,
+        email,
+        avatarUrl: '',
+        role: isFirstUser ? 'admin' : 'user',
+        status: 'active',
+        provider: 'email',
+        passwordHash: await hashPassword(password),
+        bloodType,
+        city: typeof body['city'] === 'string' ? body['city'].trim().slice(0, 80) : 'Kab. Landak',
+        phone: typeof body['phone'] === 'string' ? body['phone'].trim().slice(0, 24) : '',
+        createdAt: now,
+        updatedAt: now,
+        lastLoginAt: now,
+      };
+      await upsertUser(env, newUser);
+      await appendAuditLog(
+        env,
+        newUser.id,
+        newUser.name,
+        'USER_REGISTER',
+        `Pendaftaran akun baru via Email (${newUser.role})`
+      );
+
+      const sessionToken = await signPayloadToken(
+        { uid: newUser.id, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC },
+        env
+      );
+      return jsonResponse({ user: toPublicUser(newUser) }, 201, {
+        'Set-Cookie': buildCookieHeader(SESSION_COOKIE_NAME, sessionToken, {
+          maxAge: SESSION_TTL_SEC,
+          path: '/',
+        }),
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/login') {
+      if (!hasD1Config(env)) {
+        return jsonResponse({ error: 'Database Cloudflare D1 belum terhubung.' }, 503);
+      }
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const email = typeof body['email'] === 'string' ? body['email'].trim().toLowerCase() : '';
+      const password = typeof body['password'] === 'string' ? body['password'] : '';
+      const turnstileToken =
+        typeof body['turnstileToken'] === 'string' ? body['turnstileToken'] : undefined;
+
+      if (!email || !password) {
+        return jsonResponse({ error: 'Email dan kata sandi wajib diisi.' }, 400);
+      }
+
+      const turnstileOk = await verifyTurnstileToken(
+        env,
+        turnstileToken,
+        request.headers.get('cf-connecting-ip')
+      );
+      if (!turnstileOk) {
+        return jsonResponse(
+          { error: 'Verifikasi Cloudflare Turnstile gagal atau belum diselesaikan.' },
+          400
+        );
+      }
+
+      const user = await getUserByEmail(env, email);
+      if (!user || !user.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
+        return jsonResponse({ error: 'Email atau kata sandi salah.' }, 401);
+      }
+      if (user.status === 'suspended') {
+        return jsonResponse({ error: 'Akun Anda sedang dinonaktifkan oleh Admin.' }, 403);
+      }
+
+      user.lastLoginAt = new Date().toISOString();
+      await upsertUser(env, user);
+      await appendAuditLog(env, user.id, user.name, 'USER_LOGIN', 'Masuk dengan Email & Kata Sandi');
+
+      const sessionToken = await signPayloadToken(
+        { uid: user.id, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC },
+        env
+      );
+      return jsonResponse({ user: toPublicUser(user) }, 200, {
+        'Set-Cookie': buildCookieHeader(SESSION_COOKIE_NAME, sessionToken, {
+          maxAge: SESSION_TTL_SEC,
+          path: '/',
+        }),
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/logout') {
+      return jsonResponse({ ok: true }, 200, {
+        'Set-Cookie': buildCookieHeader(SESSION_COOKIE_NAME, '', { maxAge: 0, path: '/' }),
+      });
+    }
+
+    // ---------------------------------------------------------------------
+    // GARISKODE QR PROXY
+    // ---------------------------------------------------------------------
+    if (method === 'GET' && pathname === '/api/qr') {
+      const apiKey = (env.GARISKODE_API_KEY || '').trim();
+      if (!apiKey) {
+        return jsonResponse(
+          { error: 'GARISKODE_API_KEY belum dikonfigurasi di Cloudflare Pages.' },
+          503
+        );
+      }
+      const rawData = (url.searchParams.get('data') || '').trim();
+      if (!rawData || rawData.length > 500) {
+        return jsonResponse({ error: 'Parameter data QR wajib diisi (maks. 500 karakter).' }, 400);
+      }
+      const parsedSize = Number(url.searchParams.get('size'));
+      const size = Number.isFinite(parsedSize)
+        ? Math.max(100, Math.min(600, Math.round(parsedSize)))
+        : 300;
+      const parsedMargin = Number(url.searchParams.get('margin'));
+      const margin = Number.isFinite(parsedMargin)
+        ? Math.max(0, Math.min(20, Math.round(parsedMargin)))
+        : 4;
+
+      const cacheKey = `${size}:${margin}:${rawData}`;
+      const now = Date.now();
+      const cached = qrCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        return new Response(cached.bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/png',
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'public, max-age=3600',
+          },
+        });
+      }
+
+      const upstreamUrl = new URL('https://gariskode.my.id/api/qr');
+      upstreamUrl.searchParams.set('data', rawData);
+      upstreamUrl.searchParams.set('size', String(size));
+      upstreamUrl.searchParams.set('margin', String(margin));
+      upstreamUrl.searchParams.set('format', 'png');
+      upstreamUrl.searchParams.set('key', apiKey);
+
+      const upstream = await fetch(upstreamUrl.toString());
+      const ct = upstream.headers.get('content-type') || '';
+      if (!upstream.ok || !ct.toLowerCase().startsWith('image/')) {
+        return jsonResponse({ error: 'Gagal menghasilkan QR code dari GarisKode API.' }, 502);
+      }
+      const bytes = new Uint8Array(await upstream.arrayBuffer());
+      if (qrCache.size >= 200) {
+        const oldest = qrCache.keys().next().value;
+        if (oldest) qrCache.delete(oldest);
+      }
+      qrCache.set(cacheKey, { bytes, expiresAt: now + 3600 * 1000 });
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/png',
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'public, max-age=3600',
+        },
+      });
+    }
+
+    // ---------------------------------------------------------------------
+    // CLOUDFLARE D1 MEDIA UPLOAD / GET / DELETE
+    // ---------------------------------------------------------------------
+    if (method === 'POST' && pathname === '/api/media/upload') {
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      if (!hasD1Config(env)) {
+        return jsonResponse({ error: 'Database Cloudflare D1 belum terhubung.' }, 503);
+      }
+
+      const body = (await request.json().catch(() => ({}))) as {
+        dataUrl?: unknown;
+        filename?: unknown;
+        purpose?: unknown;
+      };
+      if (typeof body.dataUrl !== 'string') {
+        return jsonResponse({ error: 'Data gambar wajib dikirim.' }, 400);
+      }
+      const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(
+        body.dataUrl.trim()
+      );
+      if (!match) {
+        return jsonResponse({ error: 'Format gambar harus PNG, JPEG, atau WEBP (base64).' }, 400);
+      }
+      const rawMime = match[1].toLowerCase();
+      const mimeType: 'image/png' | 'image/jpeg' | 'image/webp' =
+        rawMime === 'image/jpg'
+          ? 'image/jpeg'
+          : (rawMime as 'image/png' | 'image/jpeg' | 'image/webp');
+      const bytes = base64ToBytes(match[2]);
+      if (bytes.length === 0 || bytes.length > 512 * 1024) {
+        return jsonResponse({ error: 'Ukuran gambar maksimal 512 KB setelah kompresi.' }, 400);
+      }
+      if (!verifyImageMagicBytes(bytes, mimeType)) {
+        return jsonResponse({ error: 'Header berkas gambar tidak cocok dengan tipe file.' }, 400);
+      }
+
+      const purpose: MediaPurpose =
+        body.purpose === 'request_doc' || body.purpose === 'general' ? body.purpose : 'avatar';
+      const safeFilename =
+        typeof body.filename === 'string' && body.filename.trim()
+          ? body.filename.trim().replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)
+          : `${purpose}_${Date.now()}.${mimeType.split('/')[1]}`;
+
+      const id = `MED-${randomHex(6).toUpperCase()}`;
+      const createdAt = new Date().toISOString();
+      await ensureD1Schema(env);
+      await queryD1(
+        env,
+        `INSERT INTO media_assets (id, owner_user_id, purpose, filename, mime_type, byte_size, data_base64, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          currentUser.id,
+          purpose,
+          safeFilename,
+          mimeType,
+          bytes.length,
+          bytesToBase64(bytes),
+          createdAt,
+        ]
+      );
+      await appendAuditLog(
+        env,
+        currentUser.id,
+        currentUser.name,
+        'MEDIA_UPLOAD',
+        `Unggah ${purpose} (${Math.round(bytes.length / 1024)} KB) ke cloudflare-d1`
+      );
+      return jsonResponse(
+        {
+          id,
+          url: `/api/media/${id}`,
+          mimeType,
+          byteSize: bytes.length,
+          storage: 'cloudflare-d1',
+        },
+        201
+      );
+    }
+
+    if (pathname.startsWith('/api/media/')) {
+      const mediaId = pathname.slice('/api/media/'.length);
+      if (!mediaId || mediaId.includes('/')) {
+        return jsonResponse({ error: 'ID media tidak valid.' }, 400);
+      }
+      if (!hasD1Config(env)) {
+        return jsonResponse({ error: 'Media tidak ditemukan.' }, 404);
+      }
+      await ensureD1Schema(env);
+
+      if (method === 'GET') {
+        const rows = await queryD1<MediaAssetRow>(
+          env,
+          'SELECT * FROM media_assets WHERE id = ? LIMIT 1',
+          [mediaId]
+        );
+        const asset = rows[0];
+        if (!asset) return jsonResponse({ error: 'Media tidak ditemukan.' }, 404);
+        const bytes = base64ToBytes(asset.data_base64);
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': asset.mime_type,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'public, max-age=86400',
+          },
+        });
+      }
+
+      if (method === 'DELETE') {
+        const currentUser = await getAuthenticatedUser(request, env);
+        if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+        const rows = await queryD1<MediaAssetRow>(
+          env,
+          'SELECT id, owner_user_id FROM media_assets WHERE id = ? LIMIT 1',
+          [mediaId]
+        );
+        const asset = rows[0];
+        if (!asset) return jsonResponse({ error: 'Media tidak ditemukan.' }, 404);
+        if (currentUser.role !== 'admin' && asset.owner_user_id !== currentUser.id) {
+          return jsonResponse({ error: 'Anda tidak memiliki izin menghapus media ini.' }, 403);
+        }
+        await queryD1(env, 'DELETE FROM media_assets WHERE id = ?', [mediaId]);
+        await appendAuditLog(env, currentUser.id, currentUser.name, 'MEDIA_DELETE', `Hapus media ${mediaId}`);
+        return jsonResponse({ ok: true });
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // USER PROFILE & ADMIN CLAIM
+    // ---------------------------------------------------------------------
+    if (method === 'PATCH' && pathname === '/api/user/profile') {
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (body['name'] !== undefined) {
+        if (
+          typeof body['name'] !== 'string' ||
+          body['name'].trim().length < 2 ||
+          body['name'].trim().length > 80
+        ) {
+          return jsonResponse({ error: 'Nama tampilan harus 2-80 karakter.' }, 400);
+        }
+        currentUser.name = body['name'].trim();
+      }
+      if (body['avatarUrl'] !== undefined) {
+        const cleanAvatar = sanitizeAvatarUrl(body['avatarUrl']);
+        if (cleanAvatar === null) {
+          return jsonResponse(
+            { error: 'Format foto profil tidak valid. Unggah foto PNG/JPEG/WEBP atau tautan HTTPS.' },
+            400
+          );
+        }
+        currentUser.avatarUrl = cleanAvatar;
+      }
+      if (typeof body['phone'] === 'string') currentUser.phone = body['phone'].trim().slice(0, 24);
+      if (typeof body['city'] === 'string') currentUser.city = body['city'].trim().slice(0, 80);
+      if (
+        typeof body['bloodType'] === 'string' &&
+        BLOOD_TYPES.includes(body['bloodType'] as BloodType)
+      ) {
+        currentUser.bloodType = body['bloodType'] as BloodType;
+      }
+
+      currentUser.updatedAt = new Date().toISOString();
+      await upsertUser(env, currentUser);
+      await appendAuditLog(
+        env,
+        currentUser.id,
+        currentUser.name,
+        'PROFILE_UPDATE',
+        'Memperbarui nama/foto/profil pengguna'
+      );
+      return jsonResponse({ user: toPublicUser(currentUser) });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/claim') {
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+
+      const body = (await request.json().catch(() => ({}))) as { passcode?: unknown };
+      const passcode = typeof body.passcode === 'string' ? body.passcode : '';
+      const envPasscode = (env.ADMIN_PASSCODE || '').trim();
+
+      if (envPasscode) {
+        if (!passcode || !timingSafeEqualStr(passcode, envPasscode)) {
+          return jsonResponse({ error: 'Kode sandi Admin tidak sesuai.' }, 403);
+        }
+        currentUser.role = 'admin';
+        currentUser.updatedAt = new Date().toISOString();
+        await upsertUser(env, currentUser);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_CLAIM',
+          'Klaim Admin terverifikasi via ADMIN_PASSCODE'
+        );
+        return jsonResponse({ user: toPublicUser(currentUser) });
+      }
+
+      const users = await listUsers(env);
+      const adminExists = users.some((u) => u.role === 'admin');
+      const storedPasscode = await getCollection<string | null>(env, 'admin_passcode_hash', null);
+      if (adminExists || storedPasscode) {
+        if (storedPasscode && passcode && (await verifyPassword(passcode, storedPasscode))) {
+          currentUser.role = 'admin';
+          currentUser.updatedAt = new Date().toISOString();
+          await upsertUser(env, currentUser);
+          await appendAuditLog(env, currentUser.id, currentUser.name, 'ADMIN_CLAIM', 'Klaim Admin terverifikasi');
+          return jsonResponse({ user: toPublicUser(currentUser) });
+        }
+        return jsonResponse(
+          { error: 'Admin sudah terdaftar. Minta Admin saat ini untuk memberi akses.' },
+          403
+        );
+      }
+
+      if (passcode.length < 6 || passcode.length > 128) {
+        return jsonResponse({ error: 'Buat kata sandi Admin minimal 6 karakter.' }, 400);
+      }
+      await saveCollection(env, 'admin_passcode_hash', await hashPassword(passcode));
+      currentUser.role = 'admin';
+      currentUser.updatedAt = new Date().toISOString();
+      await upsertUser(env, currentUser);
+      await appendAuditLog(env, currentUser.id, currentUser.name, 'ADMIN_BOOTSTRAP', 'Klaim Admin pertama berhasil');
+      return jsonResponse({ user: toPublicUser(currentUser) });
+    }
+
+    // ---------------------------------------------------------------------
+    // PLATFORM DATA ROUTES (DONORS, REQUESTS, BOOKINGS, STOCK)
+    // ---------------------------------------------------------------------
+    if (method === 'GET' && pathname === '/api/data') {
+      const currentUser = await getAuthenticatedUser(request, env);
+      const isAdmin = currentUser?.role === 'admin';
+      const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+      const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+      const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
+      const stockData = await getCollection<BloodStockItem[]>(env, 'stockData', DEFAULT_STOCK_DATA);
+
+      const safeDonors = donors.map((d) => ({
+        ...d,
+        nik: isAdmin ? d.nik : `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}`,
+      }));
+      return jsonResponse({ donors: safeDonors, requests, bookings, stockData });
+    }
+
+    if (method === 'POST' && pathname === '/api/donors') {
+      const b = (await request.json().catch(() => ({}))) as Partial<{
+        name: string;
+        nik: string;
+        dob: string;
+        gender: 'Laki-laki' | 'Perempuan';
+        weight: number;
+        bloodType: BloodType;
+        phone: string;
+        city: string;
+        lastDonorDate: string;
+      }>;
+      if (!b.name || !b.nik || !/^\d{16}$/.test(b.nik) || !b.dob || !b.weight || b.weight < 45) {
+        return jsonResponse({ error: 'Data pendaftaran pendonor tidak valid.' }, 400);
+      }
+
+      const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+      const todayStr = new Date().toISOString().split('T')[0];
+      const newDonor: Donor = {
+        id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+        name: b.name.trim().slice(0, 100),
+        nik: b.nik,
+        dob: b.dob,
+        gender: b.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
+        weight: Number(b.weight),
+        bloodType: BLOOD_TYPES.includes(b.bloodType as BloodType) ? (b.bloodType as BloodType) : 'O+',
+        phone: (b.phone || '').trim().slice(0, 24),
+        city: (b.city || 'Kab. Landak').trim().slice(0, 80),
+        lastDonorDate: b.lastDonorDate || '',
+        donationCount: b.lastDonorDate ? 1 : 0,
+        registeredAt: todayStr,
+        donations: b.lastDonorDate
+          ? [
+              {
+                id: `DON-${Date.now()}`,
+                date: b.lastDonorDate,
+                location: (b.city || 'Kab. Landak').trim(),
+                component: 'Whole Blood',
+                bags: 1,
+                note: 'Riwayat donasi sebelum registrasi digital',
+              },
+            ]
+          : [],
+      };
+      donors.unshift(newDonor);
+      await saveCollection(env, 'donors', donors);
+
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (currentUser) {
+        currentUser.linkedDonorId = newDonor.id;
+        currentUser.bloodType = newDonor.bloodType;
+        currentUser.updatedAt = new Date().toISOString();
+        await upsertUser(env, currentUser);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'DONOR_REGISTER',
+          `Mendaftarkan pendonor ${newDonor.id}`
+        );
+      }
+      return jsonResponse({ donor: newDonor }, 201);
+    }
+
+    if (pathname.startsWith('/api/donors/')) {
+      const donorId = decodeURIComponent(pathname.slice('/api/donors/'.length));
+      if (!donorId || donorId.includes('/')) {
+        return jsonResponse({ error: 'ID pendonor tidak valid.' }, 400);
+      }
+
+      if (method === 'PATCH') {
+        const currentUser = await getAuthenticatedUser(request, env);
+        if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        const donor = donors.find((d) => d.id === donorId);
+        if (!donor) return jsonResponse({ error: 'Pendonor tidak ditemukan.' }, 404);
+        if (currentUser.role !== 'admin' && currentUser.linkedDonorId !== donor.id) {
+          return jsonResponse(
+            { error: 'Hanya pemilik kartu atau Admin yang dapat mengubah data ini.' },
+            403
+          );
+        }
+
+        const b = (await request.json().catch(() => ({}))) as Partial<{
+          name: string;
+          weight: number;
+          phone: string;
+          city: string;
+          lastDonorDate: string;
+          bloodType: BloodType;
+          recordDonationToday: boolean;
+          location: string;
+          note: string;
+        }>;
+
+        if (b.recordDonationToday) {
+          const todayStr = new Date().toISOString().split('T')[0];
+          donor.lastDonorDate = todayStr;
+          donor.donationCount = (donor.donationCount || 0) + 1;
+          donor.donations = [
+            {
+              id: `DON-${Date.now()}`,
+              date: todayStr,
+              location: (b.location || 'UTD PMI').slice(0, 100),
+              component: 'Whole Blood',
+              bags: 1,
+              note: (b.note || 'Donor sukarela').slice(0, 140),
+            },
+            ...(donor.donations || []),
+          ];
+        } else {
+          if (typeof b.name === 'string' && b.name.trim()) donor.name = b.name.trim().slice(0, 100);
+          if (typeof b.weight === 'number' && b.weight >= 45) donor.weight = b.weight;
+          if (typeof b.phone === 'string') donor.phone = b.phone.trim().slice(0, 24);
+          if (typeof b.city === 'string' && b.city.trim()) donor.city = b.city.trim().slice(0, 80);
+          if (typeof b.lastDonorDate === 'string') donor.lastDonorDate = b.lastDonorDate;
+          if (b.bloodType && BLOOD_TYPES.includes(b.bloodType)) donor.bloodType = b.bloodType;
+        }
+        await saveCollection(env, 'donors', donors);
+        await appendAuditLog(env, currentUser.id, currentUser.name, 'DONOR_UPDATE', `Memperbarui pendonor ${donor.id}`);
+        return jsonResponse({ donor });
+      }
+
+      if (method === 'DELETE') {
+        const currentUser = await getAuthenticatedUser(request, env);
+        if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+        if (currentUser.role !== 'admin') {
+          return jsonResponse({ error: 'Akses ditolak: Khusus Administrator NadiDonor.' }, 403);
+        }
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        if (donors.length <= 1) {
+          return jsonResponse({ error: 'Minimal harus ada 1 pendonor aktif.' }, 400);
+        }
+        await saveCollection(
+          env,
+          'donors',
+          donors.filter((d) => d.id !== donorId)
+        );
+        await appendAuditLog(env, currentUser.id, currentUser.name, 'DONOR_DELETE', `Menghapus pendonor ${donorId}`);
+        return jsonResponse({ ok: true });
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/requests') {
+      const b = (await request.json().catch(() => ({}))) as Partial<{
+        patientName: string;
+        patientAge: number;
+        diagnosis: string;
+        hospital: string;
+        ward: string;
+        city: string;
+        mrn: string;
+        doctor: string;
+        bloodType: BloodType;
+        component: 'PRC' | 'WB' | 'TC' | 'FFP' | 'Cryo';
+        bagsNeeded: number;
+        urgency: UrgencyLevel;
+        contactName: string;
+        contactPhone: string;
+        notes: string;
+        attachmentUrl: string;
+      }>;
+      if (!b.patientName || !b.hospital || !b.contactName || !b.contactPhone) {
+        return jsonResponse({ error: 'Data permintaan darah tidak lengkap.' }, 400);
+      }
+      const cleanAttachment = b.attachmentUrl ? sanitizeAvatarUrl(b.attachmentUrl) : '';
+      if (b.attachmentUrl && cleanAttachment === null) {
+        return jsonResponse({ error: 'URL lampiran gambar tidak valid.' }, 400);
+      }
+
+      const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+      const newReq: BloodRequest = {
+        id: `REQ-${Math.floor(100 + Math.random() * 899)}`,
+        patientName: b.patientName.trim().slice(0, 100),
+        patientAge: Math.max(0, Math.min(120, Number(b.patientAge) || 0)),
+        diagnosis: (b.diagnosis || '-').trim().slice(0, 180),
+        hospital: b.hospital.trim().slice(0, 120),
+        ward: (b.ward || '-').trim().slice(0, 80),
+        city: (b.city || 'Kab. Landak').trim().slice(0, 80),
+        mrn: (b.mrn || '-').trim().slice(0, 40),
+        doctor: (b.doctor || '-').trim().slice(0, 100),
+        bloodType: BLOOD_TYPES.includes(b.bloodType as BloodType) ? (b.bloodType as BloodType) : 'O+',
+        component: b.component || 'PRC',
+        bagsNeeded: Math.max(1, Math.min(10, Number(b.bagsNeeded) || 1)),
+        bagsFulfilled: 0,
+        urgency: ['cito', 'mendesak', 'terjadwal'].includes(String(b.urgency))
+          ? (b.urgency as UrgencyLevel)
+          : 'mendesak',
+        contactName: b.contactName.trim().slice(0, 80),
+        contactPhone: b.contactPhone.trim().slice(0, 24),
+        notes: (b.notes || '').trim().slice(0, 240),
+        attachmentUrl: cleanAttachment || undefined,
+        timeLabel: 'Baru saja',
+        pledges: [],
+      };
+      requests.unshift(newReq);
+      await saveCollection(env, 'requests', requests);
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (currentUser) {
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'REQUEST_CREATE',
+          `Membuat permintaan ${newReq.id} (${newReq.bloodType})`
+        );
+      }
+      return jsonResponse({ request: newReq }, 201);
+    }
+
+    if (method === 'POST' && pathname.startsWith('/api/requests/') && pathname.endsWith('/pledge')) {
+      const reqId = decodeURIComponent(
+        pathname.slice('/api/requests/'.length, -'/pledge'.length)
+      );
+      const b = (await request.json().catch(() => ({}))) as {
+        donorName?: string;
+        donorBlood?: BloodType;
+        donorPhone?: string;
+      };
+      if (!b.donorName || !b.donorPhone || !b.donorBlood) {
+        return jsonResponse({ error: 'Data kesediaan donor wajib diisi.' }, 400);
+      }
+
+      const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+      const target = requests.find((r) => r.id === reqId);
+      if (!target) return jsonResponse({ error: 'Permintaan tidak ditemukan.' }, 404);
+      if (target.bagsFulfilled >= target.bagsNeeded) {
+        return jsonResponse({ error: 'Kebutuhan kantong darah ini sudah terpenuhi.' }, 400);
+      }
+
+      const todayStr = new Date().toISOString().split('T')[0];
+      target.bagsFulfilled += 1;
+      target.pledges = [
+        {
+          id: `PLG-${Date.now()}`,
+          donorName: b.donorName.trim().slice(0, 80),
+          donorBlood: BLOOD_TYPES.includes(b.donorBlood) ? b.donorBlood : target.bloodType,
+          donorPhone: b.donorPhone.trim().slice(0, 24),
+          createdAt: 'Baru saja',
+        },
+        ...(target.pledges || []),
+      ];
+      await saveCollection(env, 'requests', requests);
+
+      const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+      const matched = donors.find(
+        (d) => d.name.toLowerCase() === b.donorName!.trim().toLowerCase()
+      );
+      if (matched) {
+        matched.donationCount = (matched.donationCount || 0) + 1;
+        matched.lastDonorDate = todayStr;
+        matched.donations = [
+          {
+            id: `DON-${Date.now()}`,
+            date: todayStr,
+            location: target.hospital,
+            component: target.component,
+            bags: 1,
+            note: `Bantu pasien ${target.patientName}`,
+          },
+          ...(matched.donations || []),
+        ];
+        await saveCollection(env, 'donors', donors);
+      }
+      return jsonResponse({ request: target });
+    }
+
+    if (method === 'DELETE' && pathname.startsWith('/api/requests/')) {
+      const reqId = decodeURIComponent(pathname.slice('/api/requests/'.length));
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      if (currentUser.role !== 'admin') {
+        return jsonResponse({ error: 'Akses ditolak: Khusus Administrator NadiDonor.' }, 403);
+      }
+      const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+      await saveCollection(
+        env,
+        'requests',
+        requests.filter((r) => r.id !== reqId)
+      );
+      await appendAuditLog(env, currentUser.id, currentUser.name, 'REQUEST_DELETE', `Menghapus permintaan ${reqId}`);
+      return jsonResponse({ ok: true });
+    }
+
+    if (method === 'POST' && pathname === '/api/bookings') {
+      const b = (await request.json().catch(() => ({}))) as {
+        utdId?: string;
+        donorId?: string;
+        date?: string;
+        slot?: string;
+        type?: string;
+      };
+      const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+      const utd = UTD_LIST.find((u) => u.id === b.utdId);
+      const donor = donors.find((d) => d.id === b.donorId);
+      if (!utd || !donor || !b.date || !b.slot) {
+        return jsonResponse({ error: 'Data booking jadwal UTD tidak lengkap.' }, 400);
+      }
+      const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
+      const ticket: BookingTicket = {
+        code: `BKG-${Math.floor(10000 + Math.random() * 89999)}`,
+        utdId: utd.id,
+        utdName: utd.name,
+        donorId: donor.id,
+        donorName: donor.name,
+        donorBlood: donor.bloodType,
+        date: b.date,
+        slot: b.slot,
+        type: b.type || 'Donor Darah Sukarela (Whole Blood)',
+        status: 'Terjadwal',
+      };
+      bookings.unshift(ticket);
+      await saveCollection(env, 'bookings', bookings);
+      return jsonResponse({ ticket }, 201);
+    }
+
+    if (method === 'PATCH' && pathname.startsWith('/api/bookings/') && pathname.endsWith('/cancel')) {
+      const code = decodeURIComponent(
+        pathname.slice('/api/bookings/'.length, -'/cancel'.length)
+      );
+      const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
+      const ticket = bookings.find((t) => t.code === code);
+      if (!ticket) return jsonResponse({ error: 'Tiket booking tidak ditemukan.' }, 404);
+      ticket.status = 'Dibatalkan';
+      await saveCollection(env, 'bookings', bookings);
+      return jsonResponse({ ticket });
+    }
+
+    // ---------------------------------------------------------------------
+    // ADMIN PANEL ROUTES
+    // ---------------------------------------------------------------------
+    if (pathname.startsWith('/api/admin/')) {
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      if (currentUser.role !== 'admin') {
+        return jsonResponse({ error: 'Akses ditolak: Khusus Administrator NadiDonor.' }, 403);
+      }
+
+      if (method === 'GET' && pathname === '/api/admin/overview') {
+        const users = await listUsers(env);
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+        const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
+        const stockData = await getCollection<BloodStockItem[]>(env, 'stockData', DEFAULT_STOCK_DATA);
+        const auditRows = hasD1Config(env)
+          ? await queryD1<AuditLogEntry>(
+              env,
+              'SELECT id, timestamp, actor_id as actorId, actor_name as actorName, action, detail FROM audit_logs ORDER BY timestamp DESC LIMIT 120'
+            )
+          : [];
+        const mediaRows = hasD1Config(env)
+          ? await queryD1<MediaAssetRow>(
+              env,
+              'SELECT id, owner_user_id, purpose, filename, mime_type, byte_size, created_at FROM media_assets ORDER BY created_at DESC LIMIT 80'
+            )
+          : [];
+
+        return jsonResponse({
+          users: users.map(toPublicUser),
+          auditLogs: auditRows,
+          mediaAssets: mediaRows.map((m) => ({
+            id: m.id,
+            ownerUserId: m.owner_user_id,
+            purpose: m.purpose,
+            filename: m.filename,
+            mimeType: m.mime_type,
+            byteSize: m.byte_size,
+            url: `/api/media/${m.id}`,
+            createdAt: m.created_at,
+          })),
+          d1Configured: hasD1Config(env),
+          donorsCount: donors.length,
+          requestsCount: requests.length,
+          bookingsCount: bookings.length,
+          stockData,
+        });
+      }
+
+      if (pathname.startsWith('/api/admin/users/')) {
+        const targetId = decodeURIComponent(pathname.slice('/api/admin/users/'.length));
+        if (method === 'PATCH') {
+          const body = (await request.json().catch(() => ({}))) as {
+            role?: 'user' | 'admin';
+            status?: 'active' | 'suspended';
+          };
+          const target = await getUserById(env, targetId);
+          if (!target) return jsonResponse({ error: 'Pengguna tidak ditemukan.' }, 404);
+          if (body.role === 'user' || body.role === 'admin') {
+            if (target.id === currentUser.id && body.role === 'user') {
+              const allUsers = await listUsers(env);
+              if (!allUsers.some((u) => u.role === 'admin' && u.id !== target.id)) {
+                return jsonResponse({ error: 'Tidak dapat menurunkan peran Admin terakhir.' }, 400);
+              }
+            }
+            target.role = body.role;
+          }
+          if (body.status === 'active' || body.status === 'suspended') {
+            if (target.id === currentUser.id && body.status === 'suspended') {
+              return jsonResponse({ error: 'Tidak dapat menonaktifkan akun Anda sendiri.' }, 400);
+            }
+            target.status = body.status;
+          }
+          target.updatedAt = new Date().toISOString();
+          await upsertUser(env, target);
+          await appendAuditLog(
+            env,
+            currentUser.id,
+            currentUser.name,
+            'ADMIN_USER_UPDATE',
+            `Ubah akses ${target.email}: role=${target.role}, status=${target.status}`
+          );
+          return jsonResponse({ user: toPublicUser(target) });
+        }
+
+        if (method === 'DELETE') {
+          if (targetId === currentUser.id) {
+            return jsonResponse({ error: 'Tidak dapat menghapus akun Admin yang sedang aktif.' }, 400);
+          }
+          const target = await getUserById(env, targetId);
+          if (!target) return jsonResponse({ error: 'Pengguna tidak ditemukan.' }, 404);
+          await queryD1(env, 'DELETE FROM users WHERE id = ?', [targetId]);
+          await appendAuditLog(
+            env,
+            currentUser.id,
+            currentUser.name,
+            'ADMIN_USER_DELETE',
+            `Hapus pengguna ${target.email}`
+          );
+          return jsonResponse({ ok: true });
+        }
+      }
+
+      if (method === 'PATCH' && pathname === '/api/admin/stock') {
+        const body = (await request.json().catch(() => ({}))) as {
+          bloodType?: BloodType;
+          delta?: number;
+          bags?: number;
+          target?: number;
+        };
+        const stockData = await getCollection<BloodStockItem[]>(env, 'stockData', DEFAULT_STOCK_DATA);
+        const item = stockData.find((s) => s.type === body.bloodType);
+        if (!item) return jsonResponse({ error: 'Golongan darah tidak valid.' }, 400);
+        if (typeof body.delta === 'number') item.bags = Math.max(0, item.bags + body.delta);
+        if (typeof body.bags === 'number') item.bags = Math.max(0, Math.round(body.bags));
+        if (typeof body.target === 'number') item.target = Math.max(1, Math.round(body.target));
+        await saveCollection(env, 'stockData', stockData);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_STOCK_UPDATE',
+          `Stok ${item.type}: ${item.bags}/${item.target} kantong`
+        );
+        return jsonResponse({ stockData });
+      }
+
+      if (method === 'PATCH' && pathname.startsWith('/api/admin/requests/')) {
+        const reqId = decodeURIComponent(pathname.slice('/api/admin/requests/'.length));
+        const body = (await request.json().catch(() => ({}))) as {
+          urgency?: UrgencyLevel;
+          bagsFulfilled?: number;
+          bagsNeeded?: number;
+        };
+        const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+        const target = requests.find((r) => r.id === reqId);
+        if (!target) return jsonResponse({ error: 'Permintaan tidak ditemukan.' }, 404);
+        if (body.urgency && ['cito', 'mendesak', 'terjadwal'].includes(body.urgency)) {
+          target.urgency = body.urgency;
+        }
+        if (typeof body.bagsNeeded === 'number') {
+          target.bagsNeeded = Math.max(1, Math.min(20, Math.round(body.bagsNeeded)));
+        }
+        if (typeof body.bagsFulfilled === 'number') {
+          target.bagsFulfilled = Math.max(0, Math.min(target.bagsNeeded, Math.round(body.bagsFulfilled)));
+        }
+        await saveCollection(env, 'requests', requests);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_REQUEST_MODERATE',
+          `Moderasi ${target.id}: ${target.bagsFulfilled}/${target.bagsNeeded} (${target.urgency})`
+        );
+        return jsonResponse({ request: target });
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/reset-demo') {
+        await saveCollection(env, 'donors', DEFAULT_DONORS);
+        await saveCollection(env, 'requests', DEFAULT_REQUESTS);
+        await saveCollection(env, 'bookings', []);
+        await saveCollection(env, 'stockData', DEFAULT_STOCK_DATA);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_RESET_DEMO',
+          'Reset data Bursa/UTD ke awal'
+        );
+        return jsonResponse({
+          donors: DEFAULT_DONORS,
+          requests: DEFAULT_REQUESTS,
+          bookings: [],
+          stockData: DEFAULT_STOCK_DATA,
+        });
+      }
+    }
+
+    return jsonResponse({ error: 'Endpoint tidak ditemukan.' }, 404);
+  } catch (err) {
+    console.error('Cloudflare Pages Function error:', err);
+    return jsonResponse(
+      { error: err instanceof Error ? err.message : 'Terjadi kesalahan pada server.' },
+      500
+    );
+  }
+}

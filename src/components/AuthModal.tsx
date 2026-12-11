@@ -177,10 +177,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     try {
       const resp = await fetch('/api/auth/google/url', { credentials: 'include' });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setGoogleLoading(false);
+        setErrorMsg(
+          'Endpoint autentikasi backend belum aktif di domain ini. Pastikan folder functions/ terunggah ke Cloudflare Pages.'
+        );
+        return;
+      }
+
       const data = (await resp.json()) as { url?: string; error?: string };
       if (!resp.ok || !data.url) {
         setGoogleLoading(false);
-        setErrorMsg(data.error || 'Google OAuth belum dikonfigurasi di Settings > Secrets.');
+        setErrorMsg(data.error || 'Google OAuth belum dikonfigurasi di Settings > Secrets / Environment Variables.');
         return;
       }
 
