@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BLOOD_TYPES } from '../constants/nadidonor';
-import type { AuthConfig, AuthUser, BloodType, BookingTicket, Donor, TabId } from '../types/nadidonor';
+import type { AuthUser, BloodType, BookingTicket, Donor, TabId } from '../types/nadidonor';
 import { uploadMediaToServer } from '../utils/mediaUpload';
 import { formatDateID } from '../utils/medical';
 
 interface UserPanelViewProps {
   user: AuthUser | null;
-  authConfig: AuthConfig;
   donors: Donor[];
   bookings: BookingTicket[];
   onOpenAuthModal: (mode: 'login' | 'register') => void;
@@ -25,7 +24,6 @@ const PROVIDER_LABELS: Record<AuthUser['provider'], string> = {
 
 export const UserPanelView: React.FC<UserPanelViewProps> = ({
   user,
-  authConfig,
   donors,
   bookings,
   onOpenAuthModal,
@@ -46,9 +44,6 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   const [togglingAvailability, setTogglingAvailability] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
-
-  const [claimPasscode, setClaimPasscode] = useState('');
-  const [claimingAdmin, setClaimingAdmin] = useState(false);
 
   // Admin: Record donation for any user inside User Panel
   const todayStr = new Date().toISOString().split('T')[0];
@@ -232,35 +227,6 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
       onShowToast('Koneksi Bermasalah', 'Tidak dapat terhubung ke server.', true);
     } finally {
       setTogglingAvailability(false);
-    }
-  };
-
-  const handleClaimAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!claimPasscode.trim()) {
-      onShowToast('Passcode Diperlukan', 'Masukkan sandi administrator.', true);
-      return;
-    }
-    setClaimingAdmin(true);
-    try {
-      const resp = await fetch('/api/admin/claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ passcode: claimPasscode }),
-      });
-      const data = (await resp.json()) as { user?: AuthUser; error?: string };
-      if (!resp.ok || !data.user) {
-        onShowToast('Klaim Admin Ditolak', data.error || 'Passcode Admin tidak sesuai.', true);
-        return;
-      }
-      setClaimPasscode('');
-      onUserUpdated(data.user);
-      onShowToast('Akses Admin Aktif', 'Akun Anda kini memiliki hak Administrator NadiDonor.');
-    } catch {
-      onShowToast('Koneksi Bermasalah', 'Gagal memverifikasi akses Admin.', true);
-    } finally {
-      setClaimingAdmin(false);
     }
   };
 
@@ -464,36 +430,6 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
             Keluar dari Akun
           </button>
         </div>
-
-        {/* Admin Claim Card */}
-        {user.role !== 'admin' && (!authConfig.hasAdmin || authConfig.adminPasscodeEnvConfigured) && (
-          <div className="surface-card rounded-3xl p-5 sm:p-6">
-            <h2 className="fluid-h2 font-extrabold">Aktivasi Akses Admin</h2>
-            <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              {!authConfig.hasAdmin && !authConfig.adminPasscodeEnvConfigured
-                ? 'Belum ada Administrator terdaftar. Buat kata sandi Admin pertama (min. 6 karakter) untuk mengaktifkan Admin Panel.'
-                : 'Masukkan sandi administrator untuk meningkatkan akun ini menjadi Administrator.'}
-            </p>
-            <form onSubmit={handleClaimAdmin} className="mt-3 flex gap-2">
-              <input
-                type="password"
-                minLength={6}
-                required
-                value={claimPasscode}
-                onChange={(e) => setClaimPasscode(e.target.value)}
-                placeholder={!authConfig.hasAdmin ? 'Buat sandi Admin baru...' : 'Masukkan sandi Admin...'}
-                className="field-control flex-1 rounded-xl px-3.5 py-2 text-xs font-semibold"
-              />
-              <button
-                type="submit"
-                disabled={claimingAdmin}
-                className="btn-cta px-4 rounded-xl text-xs font-extrabold whitespace-nowrap disabled:opacity-60"
-              >
-                {claimingAdmin ? '...' : 'Klaim Admin'}
-              </button>
-            </form>
-          </div>
-        )}
       </aside>
 
       {/* Right Column: Unified Profile & Digital Card Editor + Admin Donation Recorder */}

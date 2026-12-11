@@ -21,7 +21,6 @@ import {
   renderOAuthCallbackHtml,
   sanitizeAvatarUrl,
   saveSession,
-  timingSafeStringEqual,
   verifyPassword,
   type OAuthPurpose,
 } from './server/oauthHelpers.ts';
@@ -196,7 +195,7 @@ function upsertOAuthUser(params: {
     return user;
   }
 
-  const isFirstUser = store.users.length === 0 && !process.env['ADMIN_PASSCODE'];
+  const isFirstUser = store.users.length === 0;
   user = {
     id: `USR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
     name: params.name.trim() || normalizedEmail.split('@')[0],
@@ -450,7 +449,6 @@ app.get('/api/auth/config', (_req, res) => {
     turnstileSiteKey: process.env['VITE_CLOUDFLARE_TURNSTILE_SITE_KEY'] || '',
     turnstileEnforced: Boolean(process.env['CLOUDFLARE_TURNSTILE_SECRET_KEY']),
     hasAdmin: store.users.some((u) => u.role === 'admin'),
-    adminPasscodeEnvConfigured: Boolean(process.env['ADMIN_PASSCODE']),
   });
 });
 
@@ -737,7 +735,7 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
 
   const adminEmailEnv = process.env['ADMIN_EMAIL']?.trim().toLowerCase();
   const shouldBeAdminByEnv = Boolean(adminEmailEnv && email === adminEmailEnv);
-  const isFirstUser = store.users.length === 0 && !process.env['ADMIN_PASSCODE'];
+  const isFirstUser = store.users.length === 0;
 
   const newUser: ServerUser = {
     id: `USR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
@@ -1170,59 +1168,6 @@ app.patch('/api/user/profile', requireOriginForMutation, requireAuth, (req, res)
     'PROFILE_UPDATE',
     `Memperbarui profil & status donor (${user.donorAvailable === false ? 'Nonaktif / Tidak Bisa Donor' : 'Aktif'})`
   );
-  saveStore(store);
-  res.json({ user: toPublicUser(user) });
-});
-
-app.post('/api/admin/claim', requireOriginForMutation, requireAuth, (req, res) => {
-  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
-  const body = req.body as { passcode?: unknown };
-  const passcode = typeof body.passcode === 'string' ? body.passcode : '';
-
-  const store = loadStore();
-  const user = store.users.find((u) => u.id === currentUser.id);
-  if (!user) {
-    res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
-    return;
-  }
-
-  const envPasscode = process.env['ADMIN_PASSCODE'];
-  if (envPasscode && envPasscode.length > 0) {
-    if (!passcode || !timingSafeStringEqual(passcode, envPasscode)) {
-      res.status(403).json({ error: 'Kode sandi Admin tidak sesuai.' });
-      return;
-    }
-    user.role = 'admin';
-    user.updatedAt = new Date().toISOString();
-    appendAuditLog(store, user.id, user.name, 'ADMIN_CLAIM', 'Klaim Admin terverifikasi via ADMIN_PASSCODE');
-    saveStore(store);
-    res.json({ user: toPublicUser(user) });
-    return;
-  }
-
-  const adminExists = store.users.some((u) => u.role === 'admin');
-  if (adminExists || store.adminPasscodeHash) {
-    if (store.adminPasscodeHash && passcode && verifyPassword(passcode, store.adminPasscodeHash)) {
-      user.role = 'admin';
-      user.updatedAt = new Date().toISOString();
-      appendAuditLog(store, user.id, user.name, 'ADMIN_CLAIM', 'Klaim Admin terverifikasi');
-      saveStore(store);
-      res.json({ user: toPublicUser(user) });
-      return;
-    }
-    res.status(403).json({ error: 'Admin sudah terdaftar. Minta Admin saat ini untuk memberi akses.' });
-    return;
-  }
-
-  if (passcode.length < 6 || passcode.length > 128) {
-    res.status(400).json({ error: 'Buat kata sandi Admin minimal 6 karakter.' });
-    return;
-  }
-
-  store.adminPasscodeHash = hashPassword(passcode);
-  user.role = 'admin';
-  user.updatedAt = new Date().toISOString();
-  appendAuditLog(store, user.id, user.name, 'ADMIN_BOOTSTRAP', 'Klaim Admin pertama berhasil');
   saveStore(store);
   res.json({ user: toPublicUser(user) });
 });

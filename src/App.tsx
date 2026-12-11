@@ -51,7 +51,6 @@ const DEFAULT_AUTH_CONFIG: AuthConfig = {
   turnstileSiteKey: import.meta.env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '',
   turnstileEnforced: false,
   hasAdmin: false,
-  adminPasscodeEnvConfigured: false,
 };
 
 const TAB_PATHS: Record<TabId, string> = {
@@ -938,7 +937,6 @@ export default function App() {
         {activeTab === 'akun' && (
           <UserPanelView
             user={currentUser}
-            authConfig={authConfig}
             donors={donors}
             bookings={bookings}
             onOpenAuthModal={openAuthModal}

@@ -35,7 +35,6 @@ export interface AuthConfig {
   turnstileSiteKey: string;
   turnstileEnforced: boolean;
   hasAdmin: boolean;
-  adminPasscodeEnvConfigured: boolean;
 }
 
 export interface MediaAssetSummary {

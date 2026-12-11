@@ -50,7 +50,6 @@ interface PagesEnv {
   CLOUDFLARE_TURNSTILE_SECRET_KEY?: string;
   GARISKODE_API_KEY?: string;
   ADMIN_EMAIL?: string;
-  ADMIN_PASSCODE?: string;
 }
 
 interface PagesContext {
@@ -206,7 +205,6 @@ function getSigningSecret(env: PagesEnv): string {
     env.SESSION_SECRET ||
     env.GOOGLE_CLIENT_SECRET ||
     env.CLOUDFLARE_API_TOKEN ||
-    env.ADMIN_PASSCODE ||
     env.GARISKODE_API_KEY ||
     'nadidonor-pages-fallback-secret-rotate-in-env'
   );
@@ -1075,7 +1073,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         turnstileSiteKey: env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '',
         turnstileEnforced: Boolean(env.CLOUDFLARE_TURNSTILE_SECRET_KEY),
         hasAdmin,
-        adminPasscodeEnvConfigured: Boolean(env.ADMIN_PASSCODE),
       });
     }
 
@@ -1374,7 +1371,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         await appendAuditLog(env, user.id, user.name, 'OAUTH_LOGIN', 'Masuk via google');
       } else {
         const existing = await listUsers(env);
-        const isFirstUser = existing.length === 0 && !env.ADMIN_PASSCODE;
+        const isFirstUser = existing.length === 0;
         user = {
           id: `USR-${randomHex(4).toUpperCase()}`,
           name: (profile.name || normalizedEmail.split('@')[0]).trim(),
@@ -1512,7 +1509,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           : 'O+';
       const adminEmailEnv = env.ADMIN_EMAIL?.trim().toLowerCase();
       const shouldBeAdminByEnv = Boolean(adminEmailEnv && email === adminEmailEnv);
-      const isFirstUser = users.length === 0 && !env.ADMIN_PASSCODE;
+      const isFirstUser = users.length === 0;
 
       const newUser: WorkerUser = {
         id: `USR-${randomHex(4).toUpperCase()}`,
@@ -2009,59 +2006,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         'PROFILE_UPDATE',
         `Memperbarui profil & status donor (${currentUser.donorAvailable === false ? 'Nonaktif / Tidak Bisa Donor' : 'Aktif'})`
       );
-      return jsonResponse({ user: toPublicUser(currentUser) });
-    }
-
-    if (method === 'POST' && pathname === '/api/admin/claim') {
-      const currentUser = await getAuthenticatedUser(request, env);
-      if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
-
-      const body = (await request.json().catch(() => ({}))) as { passcode?: unknown };
-      const passcode = typeof body.passcode === 'string' ? body.passcode : '';
-      const envPasscode = (env.ADMIN_PASSCODE || '').trim();
-
-      if (envPasscode) {
-        if (!passcode || !timingSafeEqualStr(passcode, envPasscode)) {
-          return jsonResponse({ error: 'Kode sandi Admin tidak sesuai.' }, 403);
-        }
-        currentUser.role = 'admin';
-        currentUser.updatedAt = new Date().toISOString();
-        await upsertUser(env, currentUser);
-        await appendAuditLog(
-          env,
-          currentUser.id,
-          currentUser.name,
-          'ADMIN_CLAIM',
-          'Klaim Admin terverifikasi via ADMIN_PASSCODE'
-        );
-        return jsonResponse({ user: toPublicUser(currentUser) });
-      }
-
-      const users = await listUsers(env);
-      const adminExists = users.some((u) => u.role === 'admin');
-      const storedPasscode = await getCollection<string | null>(env, 'admin_passcode_hash', null);
-      if (adminExists || storedPasscode) {
-        if (storedPasscode && passcode && (await verifyPassword(passcode, storedPasscode))) {
-          currentUser.role = 'admin';
-          currentUser.updatedAt = new Date().toISOString();
-          await upsertUser(env, currentUser);
-          await appendAuditLog(env, currentUser.id, currentUser.name, 'ADMIN_CLAIM', 'Klaim Admin terverifikasi');
-          return jsonResponse({ user: toPublicUser(currentUser) });
-        }
-        return jsonResponse(
-          { error: 'Admin sudah terdaftar. Minta Admin saat ini untuk memberi akses.' },
-          403
-        );
-      }
-
-      if (passcode.length < 6 || passcode.length > 128) {
-        return jsonResponse({ error: 'Buat kata sandi Admin minimal 6 karakter.' }, 400);
-      }
-      await saveCollection(env, 'admin_passcode_hash', await hashPassword(passcode));
-      currentUser.role = 'admin';
-      currentUser.updatedAt = new Date().toISOString();
-      await upsertUser(env, currentUser);
-      await appendAuditLog(env, currentUser.id, currentUser.name, 'ADMIN_BOOTSTRAP', 'Klaim Admin pertama berhasil');
       return jsonResponse({ user: toPublicUser(currentUser) });
     }
 
