@@ -43,6 +43,7 @@ import {
   BLOOD_TYPES,
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
+  DEFAULT_EVENTS,
   DEFAULT_REQUESTS,
   DEFAULT_SITE_SETTINGS,
   DEFAULT_STOCK_DATA,
@@ -57,6 +58,9 @@ import type {
   DonationComment,
   DonationSettings,
   Donor,
+  DonorEvent,
+  DonorEventRegistration,
+  DonorEventStatus,
   SiteSettings,
   UrgencyLevel,
 } from './src/types/nadidonor.ts';
@@ -267,6 +271,9 @@ function syncUserToLinkedDonor(store: ReturnType<typeof loadStore>, user: Server
   if (user.donorUnavailableReason !== undefined) {
     linked.donorUnavailableReason = user.donorUnavailableReason;
   }
+  if (typeof user.hideOnLeaderboard === 'boolean') {
+    linked.hideOnLeaderboard = user.hideOnLeaderboard;
+  }
 }
 
 function syncDonorToOwnerUser(store: ReturnType<typeof loadStore>, donor: Donor): void {
@@ -283,6 +290,9 @@ function syncDonorToOwnerUser(store: ReturnType<typeof loadStore>, donor: Donor)
   if (typeof donor.donorAvailable === 'boolean') owner.donorAvailable = donor.donorAvailable;
   if (donor.donorUnavailableReason !== undefined) {
     owner.donorUnavailableReason = donor.donorUnavailableReason;
+  }
+  if (typeof donor.hideOnLeaderboard === 'boolean') {
+    owner.hideOnLeaderboard = donor.hideOnLeaderboard;
   }
   owner.updatedAt = new Date().toISOString();
 }
@@ -1141,6 +1151,7 @@ app.patch('/api/user/profile', requireOriginForMutation, requireAuth, (req, res)
     bloodType?: unknown;
     donorAvailable?: unknown;
     donorUnavailableReason?: unknown;
+    hideOnLeaderboard?: unknown;
   };
 
   const store = loadStore();
@@ -1187,6 +1198,9 @@ app.patch('/api/user/profile', requireOriginForMutation, requireAuth, (req, res)
   }
   if (typeof body.donorUnavailableReason === 'string') {
     user.donorUnavailableReason = body.donorUnavailableReason.trim().slice(0, 160);
+  }
+  if (typeof body.hideOnLeaderboard === 'boolean') {
+    user.hideOnLeaderboard = body.hideOnLeaderboard;
   }
 
   user.updatedAt = new Date().toISOString();
@@ -1235,6 +1249,10 @@ app.get('/api/data', (req, res) => {
       ...d,
       donorAvailable: resolvedAvailable,
       donorUnavailableReason: d.donorUnavailableReason || owner?.donorUnavailableReason || '',
+      hideOnLeaderboard:
+        typeof d.hideOnLeaderboard === 'boolean'
+          ? d.hideOnLeaderboard
+          : Boolean(owner?.hideOnLeaderboard),
       avatarUrl: d.avatarUrl || owner?.avatarUrl || '',
       ownerUserId: d.ownerUserId || owner?.id,
       createdByUserName: creator?.name || d.createdByUserName || '',
@@ -1247,6 +1265,7 @@ app.get('/api/data', (req, res) => {
     donors: safeDonors,
     requests: store.requests,
     bookings: store.bookings,
+    events: Array.isArray(store.events) ? store.events : DEFAULT_EVENTS,
     stockData: store.stockData,
     siteSettings: store.siteSettings || DEFAULT_SITE_SETTINGS,
     donationSettings: store.donationSettings || DEFAULT_DONATION_SETTINGS,
@@ -1648,6 +1667,7 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
     bloodType: BloodType;
     donorAvailable: boolean;
     donorUnavailableReason: string;
+    hideOnLeaderboard: boolean;
     recordDonationToday: boolean;
     recordDonation: boolean;
     donationDate: string;
@@ -1702,6 +1722,9 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
     if (typeof b.donorAvailable === 'boolean') donor.donorAvailable = b.donorAvailable;
     if (typeof b.donorUnavailableReason === 'string') {
       donor.donorUnavailableReason = b.donorUnavailableReason.trim().slice(0, 160);
+    }
+    if (typeof b.hideOnLeaderboard === 'boolean') {
+      donor.hideOnLeaderboard = b.hideOnLeaderboard;
     }
     syncDonorToOwnerUser(store, donor);
   }
@@ -2064,6 +2087,291 @@ app.patch('/api/bookings/:code/cancel', requireOriginForMutation, (req, res) => 
   ticket.status = 'Dibatalkan';
   saveStore(store);
   res.json({ ticket });
+});
+
+// =========================================================================
+// 4B. COMMUNITY DONOR EVENTS (AKSI DONOR / MOBIL UNIT & QR CHECK-IN)
+// =========================================================================
+
+app.get('/api/events', (_req, res) => {
+  const store = loadStore();
+  res.json({ events: Array.isArray(store.events) ? store.events : DEFAULT_EVENTS });
+});
+
+app.post('/api/events', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const b = (req.body || {}) as Partial<{
+    title: unknown;
+    organizer: unknown;
+    date: unknown;
+    startTime: unknown;
+    endTime: unknown;
+    locationName: unknown;
+    address: unknown;
+    city: unknown;
+    quota: unknown;
+    description: unknown;
+    contactPhone: unknown;
+    status: unknown;
+  }>;
+
+  const title = typeof b.title === 'string' ? b.title.trim().slice(0, 140) : '';
+  const organizer = typeof b.organizer === 'string' ? b.organizer.trim().slice(0, 120) : '';
+  const date = typeof b.date === 'string' ? b.date.trim() : '';
+  const startTime = typeof b.startTime === 'string' ? b.startTime.trim() : '08:00';
+  const endTime = typeof b.endTime === 'string' ? b.endTime.trim() : '14:00';
+  const locationName = typeof b.locationName === 'string' ? b.locationName.trim().slice(0, 140) : '';
+  const address = typeof b.address === 'string' ? b.address.trim().slice(0, 220) : '';
+  const city = typeof b.city === 'string' && b.city.trim() ? b.city.trim().slice(0, 80) : 'Kab. Landak';
+  const quota = Math.max(5, Math.min(2000, Math.round(Number(b.quota) || 50)));
+  const description = typeof b.description === 'string' ? b.description.trim().slice(0, 600) : '';
+  const contactPhone = typeof b.contactPhone === 'string' ? b.contactPhone.trim().slice(0, 28) : '';
+  const status: DonorEventStatus =
+    b.status === 'closed' || b.status === 'completed' ? b.status : 'open';
+
+  if (title.length < 4 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || locationName.length < 3) {
+    res.status(400).json({
+      error: 'Judul acara (min. 4 karakter), tanggal (YYYY-MM-DD), dan nama lokasi wajib diisi.',
+    });
+    return;
+  }
+
+  const store = loadStore();
+  if (!Array.isArray(store.events)) store.events = [];
+  const newEvent: DonorEvent = {
+    id: `EVT-${new Date().getFullYear()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    title,
+    organizer: organizer || 'PMI & Komunitas NadiDonor',
+    date,
+    startTime: /^\d{2}:\d{2}$/.test(startTime) ? startTime : '08:00',
+    endTime: /^\d{2}:\d{2}$/.test(endTime) ? endTime : '14:00',
+    locationName,
+    address: address || locationName,
+    city,
+    quota,
+    description,
+    contactPhone,
+    status,
+    createdAt: new Date().toISOString(),
+    registrations: [],
+  };
+
+  store.events.unshift(newEvent);
+  appendAuditLog(store, currentUser.id, currentUser.name, 'EVENT_CREATE', `Membuat aksi donor ${newEvent.id} (${newEvent.title})`);
+  saveStore(store);
+  res.status(201).json({ event: newEvent });
+});
+
+app.patch('/api/events/:id', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  if (!Array.isArray(store.events)) store.events = [];
+  const target = store.events.find((e) => e.id === req.params['id']);
+  if (!target) {
+    res.status(404).json({ error: 'Acara aksi donor tidak ditemukan.' });
+    return;
+  }
+
+  const b = (req.body || {}) as Partial<Record<string, unknown>>;
+  if (typeof b.title === 'string' && b.title.trim().length >= 4) target.title = b.title.trim().slice(0, 140);
+  if (typeof b.organizer === 'string' && b.organizer.trim()) target.organizer = b.organizer.trim().slice(0, 120);
+  if (typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date.trim())) target.date = b.date.trim();
+  if (typeof b.startTime === 'string' && /^\d{2}:\d{2}$/.test(b.startTime.trim())) target.startTime = b.startTime.trim();
+  if (typeof b.endTime === 'string' && /^\d{2}:\d{2}$/.test(b.endTime.trim())) target.endTime = b.endTime.trim();
+  if (typeof b.locationName === 'string' && b.locationName.trim()) target.locationName = b.locationName.trim().slice(0, 140);
+  if (typeof b.address === 'string') target.address = b.address.trim().slice(0, 220);
+  if (typeof b.city === 'string' && b.city.trim()) target.city = b.city.trim().slice(0, 80);
+  if (typeof b.quota === 'number' && Number.isFinite(b.quota)) target.quota = Math.max(5, Math.min(2000, Math.round(b.quota)));
+  if (typeof b.description === 'string') target.description = b.description.trim().slice(0, 600);
+  if (typeof b.contactPhone === 'string') target.contactPhone = b.contactPhone.trim().slice(0, 28);
+  if (b.status === 'open' || b.status === 'closed' || b.status === 'completed') target.status = b.status;
+
+  appendAuditLog(store, currentUser.id, currentUser.name, 'EVENT_UPDATE', `Memperbarui aksi donor ${target.id} (${target.status})`);
+  saveStore(store);
+  res.json({ event: target });
+});
+
+app.delete('/api/events/:id', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  if (!Array.isArray(store.events)) store.events = [];
+  const before = store.events.length;
+  store.events = store.events.filter((e) => e.id !== req.params['id']);
+  if (store.events.length === before) {
+    res.status(404).json({ error: 'Acara aksi donor tidak ditemukan.' });
+    return;
+  }
+  appendAuditLog(store, currentUser.id, currentUser.name, 'EVENT_DELETE', `Menghapus aksi donor ${req.params['id']}`);
+  saveStore(store);
+  res.json({ ok: true });
+});
+
+app.post('/api/events/:id/register', requireOriginForMutation, (req, res) => {
+  const store = loadStore();
+  if (!Array.isArray(store.events)) store.events = [];
+  const ev = store.events.find((e) => e.id === req.params['id']);
+  if (!ev) {
+    res.status(404).json({ error: 'Acara aksi donor tidak ditemukan.' });
+    return;
+  }
+  if (ev.status !== 'open') {
+    res.status(400).json({ error: 'Pendaftaran untuk acara ini sudah ditutup.' });
+    return;
+  }
+  if ((ev.registrations || []).length >= ev.quota) {
+    res.status(400).json({ error: 'Kuota peserta acara ini sudah penuh.' });
+    return;
+  }
+
+  const currentUser = getAuthenticatedUser(req);
+  const b = (req.body || {}) as {
+    name?: unknown;
+    phone?: unknown;
+    bloodType?: unknown;
+    donorId?: unknown;
+  };
+
+  const name = typeof b.name === 'string' ? b.name.trim().slice(0, 100) : currentUser?.name || '';
+  const phone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 24) : currentUser?.phone || '';
+  const phoneKey = canonicalPhoneKey(phone);
+  const bloodType: BloodType = BLOOD_TYPES.includes(b.bloodType as BloodType)
+    ? (b.bloodType as BloodType)
+    : currentUser?.bloodType || 'O+';
+
+  if (name.length < 2 || !phoneKey) {
+    res.status(400).json({ error: 'Nama peserta (min. 2 huruf) dan nomor HP aktif wajib diisi.' });
+    return;
+  }
+
+  const regs = Array.isArray(ev.registrations) ? ev.registrations : [];
+  const already = regs.find(
+    (r) =>
+      (currentUser?.id && r.userId === currentUser.id) ||
+      (phoneKey && canonicalPhoneKey(r.phone) === phoneKey)
+  );
+  if (already) {
+    res.status(409).json({ error: 'Anda atau nomor HP ini sudah terdaftar pada acara ini.' });
+    return;
+  }
+
+  const matchedDonor =
+    (typeof b.donorId === 'string' && store.donors.find((d) => d.id === b.donorId)) ||
+    (currentUser?.linkedDonorId && store.donors.find((d) => d.id === currentUser.linkedDonorId)) ||
+    store.donors.find((d) => canonicalPhoneKey(d.phone) === phoneKey);
+
+  const newReg: DonorEventRegistration = {
+    id: `REG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+    userId: currentUser?.id,
+    donorId: matchedDonor?.id,
+    name,
+    phone,
+    bloodType,
+    status: 'registered',
+    registeredAt: new Date().toISOString(),
+  };
+
+  ev.registrations = [newReg, ...regs];
+  if (currentUser) {
+    appendAuditLog(store, currentUser.id, currentUser.name, 'EVENT_REGISTER', `Mendaftar aksi donor ${ev.id}`);
+  }
+  saveStore(store);
+  res.status(201).json({ event: ev, registration: newReg });
+});
+
+app.post('/api/events/:id/checkin', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  if (!Array.isArray(store.events)) store.events = [];
+  const ev = store.events.find((e) => e.id === req.params['id']);
+  if (!ev) {
+    res.status(404).json({ error: 'Acara aksi donor tidak ditemukan.' });
+    return;
+  }
+
+  const b = (req.body || {}) as {
+    code?: unknown;
+    recordDonation?: unknown;
+  };
+  const rawCode = typeof b.code === 'string' ? b.code.trim() : '';
+  if (!rawCode) {
+    res.status(400).json({ error: 'Masukkan payload QR Kartu Digital, ID Pendonor, ID Registrasi, atau nomor HP.' });
+    return;
+  }
+
+  // Parse NADIDONOR|<donorId>|<name>|<bloodType>|<city> OR plain ID / Phone
+  let parsedDonorId = '';
+  if (rawCode.toUpperCase().startsWith('NADIDONOR|')) {
+    const parts = rawCode.split('|');
+    parsedDonorId = (parts[1] || '').trim();
+  } else if (/^ND-/i.test(rawCode)) {
+    parsedDonorId = rawCode.trim();
+  }
+  const codePhoneKey = canonicalPhoneKey(rawCode);
+
+  const regs = Array.isArray(ev.registrations) ? ev.registrations : [];
+  let reg = regs.find(
+    (r) =>
+      r.id.toLowerCase() === rawCode.toLowerCase() ||
+      (parsedDonorId && r.donorId?.toLowerCase() === parsedDonorId.toLowerCase()) ||
+      (codePhoneKey && canonicalPhoneKey(r.phone) === codePhoneKey)
+  );
+
+  const matchedDonor = store.donors.find(
+    (d) =>
+      (parsedDonorId && d.id.toLowerCase() === parsedDonorId.toLowerCase()) ||
+      (reg?.donorId && d.id === reg.donorId) ||
+      (codePhoneKey && canonicalPhoneKey(d.phone) === codePhoneKey)
+  );
+
+  if (!reg) {
+    if (!matchedDonor) {
+      res.status(404).json({
+        error: 'Peserta atau Kartu Pendonor tidak ditemukan. Periksa kembali kode QR, ID Pendonor, atau nomor HP.',
+      });
+      return;
+    }
+    reg = {
+      id: `REG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      userId: matchedDonor.ownerUserId,
+      donorId: matchedDonor.id,
+      name: matchedDonor.name,
+      phone: matchedDonor.phone,
+      bloodType: matchedDonor.bloodType,
+      status: 'checked_in',
+      registeredAt: new Date().toISOString(),
+      checkedInAt: new Date().toISOString(),
+    };
+    ev.registrations = [reg, ...regs];
+  } else {
+    reg.status = 'checked_in';
+    reg.checkedInAt = reg.checkedInAt || new Date().toISOString();
+    if (matchedDonor && !reg.donorId) reg.donorId = matchedDonor.id;
+  }
+
+  let updatedDonor: Donor | null = null;
+  if (Boolean(b.recordDonation) && matchedDonor && !reg.donationRecorded) {
+    const todayStr = new Date().toISOString().split('T')[0];
+    sortAndApplyDonation(matchedDonor, {
+      id: `DON-${Date.now()}`,
+      date: todayStr,
+      location: `${ev.locationName} (${ev.title})`.slice(0, 100),
+      component: 'Whole Blood',
+      bags: 1,
+      note: `Check-in QR Aksi Donor ${ev.id} oleh ${currentUser.name}`,
+    });
+    reg.donationRecorded = true;
+    updatedDonor = matchedDonor;
+  }
+
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'EVENT_CHECKIN',
+    `Check-in ${reg.name} (${reg.donorId || reg.phone}) pada ${ev.id}${updatedDonor ? ' + catat 1x donor' : ''}`
+  );
+  saveStore(store);
+  res.json({ event: ev, registration: reg, updatedDonor });
 });
 
 // =========================================================================
@@ -2527,6 +2835,7 @@ app.get('/api/admin/export-backup', requireAdmin, (_req, res) => {
     donors: store.donors,
     requests: store.requests,
     bookings: store.bookings,
+    events: store.events || [],
     stockData: store.stockData,
     siteSettings: store.siteSettings,
     donationSettings: store.donationSettings,
@@ -2540,6 +2849,7 @@ app.post('/api/admin/restore-backup', requireOriginForMutation, requireAdmin, (r
     donors?: Donor[];
     requests?: BloodRequest[];
     bookings?: BookingTicket[];
+    events?: DonorEvent[];
     stockData?: BloodStockItem[];
     siteSettings?: Partial<SiteSettings>;
     donationSettings?: Partial<DonationSettings>;
@@ -2558,6 +2868,10 @@ app.post('/api/admin/restore-backup', requireOriginForMutation, requireAdmin, (r
   if (Array.isArray(body.bookings)) {
     store.bookings = body.bookings;
     restored.push(`booking (${body.bookings.length})`);
+  }
+  if (Array.isArray(body.events)) {
+    store.events = body.events;
+    restored.push(`aksi donor (${body.events.length})`);
   }
   if (Array.isArray(body.stockData) && body.stockData.length > 0) {
     store.stockData = body.stockData;
@@ -2602,6 +2916,7 @@ app.post('/api/admin/reset-demo', requireOriginForMutation, requireAdmin, (req, 
   store.donors = structuredClone(DEFAULT_DONORS);
   store.requests = structuredClone(DEFAULT_REQUESTS);
   store.bookings = [];
+  store.events = structuredClone(DEFAULT_EVENTS);
   store.stockData = structuredClone(DEFAULT_STOCK_DATA);
   appendAuditLog(store, currentUser.id, currentUser.name, 'ADMIN_RESET_DEMO', 'Reset data Bursa/UTD ke awal');
   saveStore(store);
@@ -2609,6 +2924,7 @@ app.post('/api/admin/reset-demo', requireOriginForMutation, requireAdmin, (req, 
     donors: store.donors,
     requests: store.requests,
     bookings: store.bookings,
+    events: store.events,
     stockData: store.stockData,
   });
 });

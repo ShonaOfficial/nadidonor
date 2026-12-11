@@ -2,6 +2,7 @@ import {
   BLOOD_TYPES,
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
+  DEFAULT_EVENTS,
   DEFAULT_REQUESTS,
   DEFAULT_SITE_SETTINGS,
   DEFAULT_STOCK_DATA,
@@ -16,6 +17,9 @@ import type {
   DonationComment,
   DonationSettings,
   Donor,
+  DonorEvent,
+  DonorEventRegistration,
+  DonorEventStatus,
   SiteSettings,
   UrgencyLevel,
   UserDonorPreference,
@@ -77,6 +81,7 @@ interface WorkerUser {
   linkedDonorId?: string;
   donorAvailable?: boolean;
   donorUnavailableReason?: string;
+  hideOnLeaderboard?: boolean;
   googleLinked?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -761,6 +766,7 @@ function toPublicUser(u: WorkerUser) {
     ...rest,
     donorAvailable: u.donorAvailable !== false,
     donorUnavailableReason: u.donorUnavailableReason || '',
+    hideOnLeaderboard: Boolean(u.hideOnLeaderboard),
     googleLinked: Boolean(u.googleLinked || u.provider === 'google' || passwordHash),
     hasPassword: Boolean(passwordHash),
   };
@@ -776,12 +782,14 @@ function applyDonorPrefToUser(
       ...user,
       donorAvailable: typeof user.donorAvailable === 'boolean' ? user.donorAvailable : true,
       donorUnavailableReason: user.donorUnavailableReason || '',
+      hideOnLeaderboard: Boolean(user.hideOnLeaderboard),
     };
   }
   return {
     ...user,
     donorAvailable: pref.donorAvailable !== false,
     donorUnavailableReason: pref.donorUnavailableReason || '',
+    hideOnLeaderboard: Boolean(pref.hideOnLeaderboard),
   };
 }
 
@@ -829,6 +837,7 @@ async function upsertUser(env: PagesEnv, user: WorkerUser): Promise<void> {
   prefs[user.id] = {
     donorAvailable: user.donorAvailable !== false,
     donorUnavailableReason: user.donorUnavailableReason || '',
+    hideOnLeaderboard: Boolean(user.hideOnLeaderboard),
   };
   await saveCollection(env, 'userDonorPrefs', prefs);
 
@@ -2009,6 +2018,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (typeof body['donorUnavailableReason'] === 'string') {
         currentUser.donorUnavailableReason = body['donorUnavailableReason'].trim().slice(0, 160);
       }
+      if (typeof body['hideOnLeaderboard'] === 'boolean') {
+        currentUser.hideOnLeaderboard = body['hideOnLeaderboard'];
+      }
 
       currentUser.updatedAt = new Date().toISOString();
       await upsertUser(env, currentUser);
@@ -2030,6 +2042,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         }
         if (currentUser.donorUnavailableReason !== undefined) {
           linked.donorUnavailableReason = currentUser.donorUnavailableReason;
+        }
+        if (typeof currentUser.hideOnLeaderboard === 'boolean') {
+          linked.hideOnLeaderboard = currentUser.hideOnLeaderboard;
         }
         await saveCollection(env, 'donors', donors);
       }
@@ -2058,6 +2073,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
       const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
       const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
+      const events = await getCollection<DonorEvent[]>(env, 'events', DEFAULT_EVENTS);
       const stockData = await getCollection<BloodStockItem[]>(env, 'stockData', DEFAULT_STOCK_DATA);
       const savedSettings = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
       const savedDonationSettings = await getCollection<DonationSettings>(
@@ -2086,6 +2102,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           ...d,
           donorAvailable: resolvedAvailable,
           donorUnavailableReason: d.donorUnavailableReason || owner?.donorUnavailableReason || '',
+          hideOnLeaderboard:
+            typeof d.hideOnLeaderboard === 'boolean'
+              ? d.hideOnLeaderboard
+              : Boolean(owner?.hideOnLeaderboard),
           avatarUrl: d.avatarUrl || owner?.avatarUrl || '',
           ownerUserId: d.ownerUserId || owner?.id,
           createdByUserName: creator?.name || d.createdByUserName || '',
@@ -2097,6 +2117,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         donors: safeDonors,
         requests,
         bookings,
+        events,
         stockData,
         siteSettings: { ...DEFAULT_SITE_SETTINGS, ...savedSettings },
         donationSettings: {
@@ -2928,6 +2949,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           if (typeof b.donorUnavailableReason === 'string') {
             donor.donorUnavailableReason = b.donorUnavailableReason.trim().slice(0, 160);
           }
+          if (typeof (b as { hideOnLeaderboard?: unknown }).hideOnLeaderboard === 'boolean') {
+            donor.hideOnLeaderboard = Boolean((b as { hideOnLeaderboard?: unknown }).hideOnLeaderboard);
+          }
 
           const allUsers = await listUsers(env);
           const owner = allUsers.find(
@@ -2942,6 +2966,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             if (typeof donor.donorAvailable === 'boolean') owner.donorAvailable = donor.donorAvailable;
             if (donor.donorUnavailableReason !== undefined) {
               owner.donorUnavailableReason = donor.donorUnavailableReason;
+            }
+            if (typeof donor.hideOnLeaderboard === 'boolean') {
+              owner.hideOnLeaderboard = donor.hideOnLeaderboard;
             }
             owner.updatedAt = new Date().toISOString();
             await upsertUser(env, owner);
@@ -3175,6 +3202,283 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       ticket.status = 'Dibatalkan';
       await saveCollection(env, 'bookings', bookings);
       return jsonResponse({ ticket });
+    }
+
+    // ---------------------------------------------------------------------
+    // COMMUNITY DONOR EVENTS (AKSI DONOR / MOBIL UNIT & QR CHECK-IN)
+    // ---------------------------------------------------------------------
+    if (method === 'GET' && pathname === '/api/events') {
+      const events = await getCollection<DonorEvent[]>(env, 'events', DEFAULT_EVENTS);
+      return jsonResponse({ events });
+    }
+
+    if (method === 'POST' && pathname === '/api/events') {
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      if (currentUser.role !== 'admin') {
+        return jsonResponse({ error: 'Akses ditolak: Khusus Administrator NadiDonor.' }, 403);
+      }
+
+      const b = (await request.json().catch(() => ({}))) as Partial<Record<string, unknown>>;
+      const title = typeof b.title === 'string' ? b.title.trim().slice(0, 140) : '';
+      const organizer = typeof b.organizer === 'string' ? b.organizer.trim().slice(0, 120) : '';
+      const date = typeof b.date === 'string' ? b.date.trim() : '';
+      const startTime = typeof b.startTime === 'string' ? b.startTime.trim() : '08:00';
+      const endTime = typeof b.endTime === 'string' ? b.endTime.trim() : '14:00';
+      const locationName = typeof b.locationName === 'string' ? b.locationName.trim().slice(0, 140) : '';
+      const address = typeof b.address === 'string' ? b.address.trim().slice(0, 220) : '';
+      const city = typeof b.city === 'string' && b.city.trim() ? b.city.trim().slice(0, 80) : 'Kab. Landak';
+      const quota = Math.max(5, Math.min(2000, Math.round(Number(b.quota) || 50)));
+      const description = typeof b.description === 'string' ? b.description.trim().slice(0, 600) : '';
+      const contactPhone = typeof b.contactPhone === 'string' ? b.contactPhone.trim().slice(0, 28) : '';
+      const status: DonorEventStatus =
+        b.status === 'closed' || b.status === 'completed' ? b.status : 'open';
+
+      if (title.length < 4 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || locationName.length < 3) {
+        return jsonResponse(
+          { error: 'Judul acara (min. 4 karakter), tanggal (YYYY-MM-DD), dan nama lokasi wajib diisi.' },
+          400
+        );
+      }
+
+      const events = await getCollection<DonorEvent[]>(env, 'events', DEFAULT_EVENTS);
+      const newEvent: DonorEvent = {
+        id: `EVT-${new Date().getFullYear()}-${randomHex(2).toUpperCase()}`,
+        title,
+        organizer: organizer || 'PMI & Komunitas NadiDonor',
+        date,
+        startTime: /^\d{2}:\d{2}$/.test(startTime) ? startTime : '08:00',
+        endTime: /^\d{2}:\d{2}$/.test(endTime) ? endTime : '14:00',
+        locationName,
+        address: address || locationName,
+        city,
+        quota,
+        description,
+        contactPhone,
+        status,
+        createdAt: new Date().toISOString(),
+        registrations: [],
+      };
+      events.unshift(newEvent);
+      await saveCollection(env, 'events', events);
+      await appendAuditLog(env, currentUser.id, currentUser.name, 'EVENT_CREATE', `Membuat aksi donor ${newEvent.id} (${newEvent.title})`);
+      return jsonResponse({ event: newEvent }, 201);
+    }
+
+    if (pathname.startsWith('/api/events/')) {
+      const rest = pathname.slice('/api/events/'.length);
+      const canonicalPhoneKey = (raw?: string | null): string => {
+        const digits = String(raw || '').replace(/\D/g, '');
+        if (digits.length < 6) return '';
+        if (digits.startsWith('62') && digits.length >= 9) return `0${digits.slice(2)}`;
+        if (digits.startsWith('8') && digits.length >= 9) return `0${digits}`;
+        return digits;
+      };
+
+      if (method === 'POST' && rest.endsWith('/register')) {
+        const eventId = decodeURIComponent(rest.slice(0, -'/register'.length));
+        const events = await getCollection<DonorEvent[]>(env, 'events', DEFAULT_EVENTS);
+        const ev = events.find((e) => e.id === eventId);
+        if (!ev) return jsonResponse({ error: 'Acara aksi donor tidak ditemukan.' }, 404);
+        if (ev.status !== 'open') return jsonResponse({ error: 'Pendaftaran untuk acara ini sudah ditutup.' }, 400);
+        if ((ev.registrations || []).length >= ev.quota) {
+          return jsonResponse({ error: 'Kuota peserta acara ini sudah penuh.' }, 400);
+        }
+
+        const currentUser = await getAuthenticatedUser(request, env);
+        const b = (await request.json().catch(() => ({}))) as {
+          name?: unknown;
+          phone?: unknown;
+          bloodType?: unknown;
+          donorId?: unknown;
+        };
+        const name = typeof b.name === 'string' ? b.name.trim().slice(0, 100) : currentUser?.name || '';
+        const phone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 24) : currentUser?.phone || '';
+        const phoneKey = canonicalPhoneKey(phone);
+        const bloodType: BloodType = BLOOD_TYPES.includes(b.bloodType as BloodType)
+          ? (b.bloodType as BloodType)
+          : currentUser?.bloodType || 'O+';
+
+        if (name.length < 2 || !phoneKey) {
+          return jsonResponse({ error: 'Nama peserta (min. 2 huruf) dan nomor HP aktif wajib diisi.' }, 400);
+        }
+
+        const regs = Array.isArray(ev.registrations) ? ev.registrations : [];
+        const already = regs.find(
+          (r) =>
+            (currentUser?.id && r.userId === currentUser.id) ||
+            (phoneKey && canonicalPhoneKey(r.phone) === phoneKey)
+        );
+        if (already) {
+          return jsonResponse({ error: 'Anda atau nomor HP ini sudah terdaftar pada acara ini.' }, 409);
+        }
+
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        const matchedDonor =
+          (typeof b.donorId === 'string' && donors.find((d) => d.id === b.donorId)) ||
+          (currentUser?.linkedDonorId && donors.find((d) => d.id === currentUser.linkedDonorId)) ||
+          donors.find((d) => canonicalPhoneKey(d.phone) === phoneKey);
+
+        const newReg: DonorEventRegistration = {
+          id: `REG-${randomHex(3).toUpperCase()}`,
+          userId: currentUser?.id,
+          donorId: matchedDonor?.id,
+          name,
+          phone,
+          bloodType,
+          status: 'registered',
+          registeredAt: new Date().toISOString(),
+        };
+        ev.registrations = [newReg, ...regs];
+        await saveCollection(env, 'events', events);
+        if (currentUser) {
+          await appendAuditLog(env, currentUser.id, currentUser.name, 'EVENT_REGISTER', `Mendaftar aksi donor ${ev.id}`);
+        }
+        return jsonResponse({ event: ev, registration: newReg }, 201);
+      }
+
+      if (method === 'POST' && rest.endsWith('/checkin')) {
+        const currentUser = await getAuthenticatedUser(request, env);
+        if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+        if (currentUser.role !== 'admin') {
+          return jsonResponse({ error: 'Akses ditolak: Khusus Administrator NadiDonor.' }, 403);
+        }
+
+        const eventId = decodeURIComponent(rest.slice(0, -'/checkin'.length));
+        const events = await getCollection<DonorEvent[]>(env, 'events', DEFAULT_EVENTS);
+        const ev = events.find((e) => e.id === eventId);
+        if (!ev) return jsonResponse({ error: 'Acara aksi donor tidak ditemukan.' }, 404);
+
+        const b = (await request.json().catch(() => ({}))) as {
+          code?: unknown;
+          recordDonation?: unknown;
+        };
+        const rawCode = typeof b.code === 'string' ? b.code.trim() : '';
+        if (!rawCode) {
+          return jsonResponse(
+            { error: 'Masukkan payload QR Kartu Digital, ID Pendonor, ID Registrasi, atau nomor HP.' },
+            400
+          );
+        }
+
+        let parsedDonorId = '';
+        if (rawCode.toUpperCase().startsWith('NADIDONOR|')) {
+          const parts = rawCode.split('|');
+          parsedDonorId = (parts[1] || '').trim();
+        } else if (/^ND-/i.test(rawCode)) {
+          parsedDonorId = rawCode.trim();
+        }
+        const codePhoneKey = canonicalPhoneKey(rawCode);
+
+        const regs = Array.isArray(ev.registrations) ? ev.registrations : [];
+        let reg = regs.find(
+          (r) =>
+            r.id.toLowerCase() === rawCode.toLowerCase() ||
+            (parsedDonorId && r.donorId?.toLowerCase() === parsedDonorId.toLowerCase()) ||
+            (codePhoneKey && canonicalPhoneKey(r.phone) === codePhoneKey)
+        );
+
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        const matchedDonor = donors.find(
+          (d) =>
+            (parsedDonorId && d.id.toLowerCase() === parsedDonorId.toLowerCase()) ||
+            (reg?.donorId && d.id === reg.donorId) ||
+            (codePhoneKey && canonicalPhoneKey(d.phone) === codePhoneKey)
+        );
+
+        if (!reg) {
+          if (!matchedDonor) {
+            return jsonResponse(
+              { error: 'Peserta atau Kartu Pendonor tidak ditemukan. Periksa kembali kode QR, ID Pendonor, atau nomor HP.' },
+              404
+            );
+          }
+          reg = {
+            id: `REG-${randomHex(3).toUpperCase()}`,
+            userId: matchedDonor.ownerUserId,
+            donorId: matchedDonor.id,
+            name: matchedDonor.name,
+            phone: matchedDonor.phone,
+            bloodType: matchedDonor.bloodType,
+            status: 'checked_in',
+            registeredAt: new Date().toISOString(),
+            checkedInAt: new Date().toISOString(),
+          };
+          ev.registrations = [reg, ...regs];
+        } else {
+          reg.status = 'checked_in';
+          reg.checkedInAt = reg.checkedInAt || new Date().toISOString();
+          if (matchedDonor && !reg.donorId) reg.donorId = matchedDonor.id;
+        }
+
+        let updatedDonor: Donor | null = null;
+        if (Boolean(b.recordDonation) && matchedDonor && !reg.donationRecorded) {
+          const todayStr = new Date().toISOString().split('T')[0];
+          sortAndApplyDonation(matchedDonor, {
+            id: `DON-${Date.now()}`,
+            date: todayStr,
+            location: `${ev.locationName} (${ev.title})`.slice(0, 100),
+            component: 'Whole Blood',
+            bags: 1,
+            note: `Check-in QR Aksi Donor ${ev.id} oleh ${currentUser.name}`,
+          });
+          reg.donationRecorded = true;
+          updatedDonor = matchedDonor;
+          await saveCollection(env, 'donors', donors);
+        }
+
+        await saveCollection(env, 'events', events);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'EVENT_CHECKIN',
+          `Check-in ${reg.name} (${reg.donorId || reg.phone}) pada ${ev.id}${updatedDonor ? ' + catat 1x donor' : ''}`
+        );
+        return jsonResponse({ event: ev, registration: reg, updatedDonor });
+      }
+
+      if (!rest.includes('/')) {
+        const eventId = decodeURIComponent(rest);
+        const currentUser = await getAuthenticatedUser(request, env);
+        if (!currentUser) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+        if (currentUser.role !== 'admin') {
+          return jsonResponse({ error: 'Akses ditolak: Khusus Administrator NadiDonor.' }, 403);
+        }
+
+        if (method === 'PATCH') {
+          const events = await getCollection<DonorEvent[]>(env, 'events', DEFAULT_EVENTS);
+          const target = events.find((e) => e.id === eventId);
+          if (!target) return jsonResponse({ error: 'Acara aksi donor tidak ditemukan.' }, 404);
+          const b = (await request.json().catch(() => ({}))) as Partial<Record<string, unknown>>;
+          if (typeof b.title === 'string' && b.title.trim().length >= 4) target.title = b.title.trim().slice(0, 140);
+          if (typeof b.organizer === 'string' && b.organizer.trim()) target.organizer = b.organizer.trim().slice(0, 120);
+          if (typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date.trim())) target.date = b.date.trim();
+          if (typeof b.startTime === 'string' && /^\d{2}:\d{2}$/.test(b.startTime.trim())) target.startTime = b.startTime.trim();
+          if (typeof b.endTime === 'string' && /^\d{2}:\d{2}$/.test(b.endTime.trim())) target.endTime = b.endTime.trim();
+          if (typeof b.locationName === 'string' && b.locationName.trim()) target.locationName = b.locationName.trim().slice(0, 140);
+          if (typeof b.address === 'string') target.address = b.address.trim().slice(0, 220);
+          if (typeof b.city === 'string' && b.city.trim()) target.city = b.city.trim().slice(0, 80);
+          if (typeof b.quota === 'number' && Number.isFinite(b.quota)) target.quota = Math.max(5, Math.min(2000, Math.round(b.quota)));
+          if (typeof b.description === 'string') target.description = b.description.trim().slice(0, 600);
+          if (typeof b.contactPhone === 'string') target.contactPhone = b.contactPhone.trim().slice(0, 28);
+          if (b.status === 'open' || b.status === 'closed' || b.status === 'completed') target.status = b.status;
+          await saveCollection(env, 'events', events);
+          await appendAuditLog(env, currentUser.id, currentUser.name, 'EVENT_UPDATE', `Memperbarui aksi donor ${target.id} (${target.status})`);
+          return jsonResponse({ event: target });
+        }
+
+        if (method === 'DELETE') {
+          const events = await getCollection<DonorEvent[]>(env, 'events', DEFAULT_EVENTS);
+          const next = events.filter((e) => e.id !== eventId);
+          if (next.length === events.length) {
+            return jsonResponse({ error: 'Acara aksi donor tidak ditemukan.' }, 404);
+          }
+          await saveCollection(env, 'events', next);
+          await appendAuditLog(env, currentUser.id, currentUser.name, 'EVENT_DELETE', `Menghapus aksi donor ${eventId}`);
+          return jsonResponse({ ok: true });
+        }
+      }
     }
 
     // ---------------------------------------------------------------------
@@ -3539,6 +3843,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
         const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
         const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
+        const events = await getCollection<DonorEvent[]>(env, 'events', DEFAULT_EVENTS);
         const stockData = await getCollection<BloodStockItem[]>(env, 'stockData', DEFAULT_STOCK_DATA);
         const siteSettings = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
         const donationSettings = await getCollection<DonationSettings>(
@@ -3553,6 +3858,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           donors,
           requests,
           bookings,
+          events,
           stockData,
           siteSettings,
           donationSettings,
@@ -3565,6 +3871,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           donors?: Donor[];
           requests?: BloodRequest[];
           bookings?: BookingTicket[];
+          events?: DonorEvent[];
           stockData?: BloodStockItem[];
           siteSettings?: Partial<SiteSettings>;
           donationSettings?: Partial<DonationSettings>;
@@ -3582,6 +3889,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         if (Array.isArray(body.bookings)) {
           await saveCollection(env, 'bookings', body.bookings);
           restored.push(`booking (${body.bookings.length})`);
+        }
+        if (Array.isArray(body.events)) {
+          await saveCollection(env, 'events', body.events);
+          restored.push(`aksi donor (${body.events.length})`);
         }
         if (Array.isArray(body.stockData) && body.stockData.length > 0) {
           await saveCollection(env, 'stockData', body.stockData);
@@ -3628,6 +3939,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         await saveCollection(env, 'donors', DEFAULT_DONORS);
         await saveCollection(env, 'requests', DEFAULT_REQUESTS);
         await saveCollection(env, 'bookings', []);
+        await saveCollection(env, 'events', DEFAULT_EVENTS);
         await saveCollection(env, 'stockData', DEFAULT_STOCK_DATA);
         await appendAuditLog(
           env,
@@ -3640,6 +3952,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           donors: DEFAULT_DONORS,
           requests: DEFAULT_REQUESTS,
           bookings: [],
+          events: DEFAULT_EVENTS,
           stockData: DEFAULT_STOCK_DATA,
         });
       }

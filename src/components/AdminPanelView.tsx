@@ -15,6 +15,8 @@ import type {
   DonationAccountType,
   DonationComment,
   DonationSettings,
+  DonorEvent,
+  DonorEventStatus,
   MediaAssetSummary,
   SiteSettings,
   TabId,
@@ -23,38 +25,42 @@ import type {
 import { formatRupiah, sanitizeDigitsOnly } from '../utils/donation';
 import { uploadMediaToServer } from '../utils/mediaUpload';
 
+export type AdminSubTab = 'users' | 'moderation' | 'events' | 'donations' | 'seo' | 'integrations';
+
 interface AdminPanelViewProps {
   currentUser: AuthUser | null;
   authConfig: AuthConfig;
   requests: BloodRequest[];
+  events: DonorEvent[];
   stockData: BloodStockItem[];
   siteSettings: SiteSettings;
   onSiteSettingsUpdated: (settings: SiteSettings) => void;
   donationSettings: DonationSettings;
   onDonationSettingsUpdated: (settings: DonationSettings) => void;
+  initialSubTab?: AdminSubTab;
   onSwitchTab: (tab: TabId) => void;
   onCopyText: (text: string, title: string) => void;
   onRefreshPlatformData: () => Promise<void>;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
 }
 
-type AdminSubTab = 'users' | 'moderation' | 'donations' | 'seo' | 'integrations';
-
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   currentUser,
   authConfig,
   requests,
+  events,
   stockData,
   siteSettings,
   onSiteSettingsUpdated,
   donationSettings,
   onDonationSettingsUpdated,
+  initialSubTab,
   onSwitchTab,
   onCopyText,
   onRefreshPlatformData,
   onShowToast,
 }) => {
-  const [subTab, setSubTab] = useState<AdminSubTab>('users');
+  const [subTab, setSubTab] = useState<AdminSubTab>(initialSubTab || 'users');
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [mediaAssets, setMediaAssets] = useState<MediaAssetSummary[]>([]);
@@ -97,6 +103,36 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [loadingDonationComments, setLoadingDonationComments] = useState(false);
   const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<string | null>(null);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
+
+  // Community Donor Events & QR Check-in State
+  const defaultEventDate = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    return d.toISOString().split('T')[0];
+  }, []);
+  const [evTitle, setEvTitle] = useState('');
+  const [evOrganizer, setEvOrganizer] = useState('UTD PMI & Komunitas NadiDonor');
+  const [evDate, setEvDate] = useState(defaultEventDate);
+  const [evStartTime, setEvStartTime] = useState('08:30');
+  const [evEndTime, setEvEndTime] = useState('13:00');
+  const [evLocationName, setEvLocationName] = useState('');
+  const [evAddress, setEvAddress] = useState('');
+  const [evCity, setEvCity] = useState('Kab. Landak');
+  const [evQuota, setEvQuota] = useState(80);
+  const [evContactPhone, setEvContactPhone] = useState('');
+  const [evDescription, setEvDescription] = useState('');
+  const [creatingEvent, setCreatingEvent] = useState(false);
+  const [confirmDeleteEventId, setConfirmDeleteEventId] = useState<string | null>(null);
+  const [checkInCodes, setCheckInCodes] = useState<Record<string, string>>({});
+  const [checkInRecordDonation, setCheckInRecordDonation] = useState<Record<string, boolean>>({});
+  const [checkingInEventId, setCheckingInEventId] = useState<string | null>(null);
+  const [expandedEventIds, setExpandedEventIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
 
   useEffect(() => {
     setSiteForm(siteSettings);
@@ -589,6 +625,132 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   };
 
+  const handleCreateEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!evTitle.trim() || !evLocationName.trim() || !evDate) {
+      onShowToast('Form Belum Lengkap', 'Isi minimal judul aksi, tanggal, dan nama lokasi.', true);
+      return;
+    }
+    setCreatingEvent(true);
+    try {
+      const resp = await fetch('/api/events', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          title: evTitle.trim(),
+          organizer: evOrganizer.trim() || 'UTD PMI & Komunitas NadiDonor',
+          date: evDate,
+          startTime: evStartTime || '08:00',
+          endTime: evEndTime || '13:00',
+          locationName: evLocationName.trim(),
+          address: evAddress.trim(),
+          city: evCity.trim() || 'Kab. Landak',
+          quota: Math.max(5, Math.min(2000, Number(evQuota) || 50)),
+          contactPhone: evContactPhone.trim(),
+          description: evDescription.trim(),
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { event?: DonorEvent; error?: string };
+      if (!resp.ok || !data.event) {
+        onShowToast('Gagal Membuat Aksi Donor', data.error || 'Periksa kembali isian acara.', true);
+        return;
+      }
+      setEvTitle('');
+      setEvLocationName('');
+      setEvAddress('');
+      setEvDescription('');
+      await onRefreshPlatformData();
+      onShowToast('Aksi Donor Dipublikasikan', `${data.event.title} kini tampil di halaman Aksi Donor.`);
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal membuat acara aksi donor.', true);
+    } finally {
+      setCreatingEvent(false);
+    }
+  };
+
+  const handleUpdateEventStatus = async (eventId: string, status: DonorEventStatus) => {
+    try {
+      const resp = await fetch(`/api/events/${encodeURIComponent(eventId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ status }),
+      });
+      if (!resp.ok) {
+        const err = (await resp.json().catch(() => ({}))) as { error?: string };
+        onShowToast('Gagal Mengubah Status', err.error || 'Operasi ditolak.', true);
+        return;
+      }
+      await onRefreshPlatformData();
+      onShowToast('Status Acara Diperbarui', `Status aksi donor diubah menjadi ${status.toUpperCase()}.`);
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal memperbarui status acara.', true);
+    }
+  };
+
+  const handleDeleteEvent = async (eventId: string) => {
+    try {
+      const resp = await fetch(`/api/events/${encodeURIComponent(eventId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        const err = (await resp.json().catch(() => ({}))) as { error?: string };
+        onShowToast('Gagal Menghapus Acara', err.error || 'Tidak dapat menghapus acara.', true);
+        return;
+      }
+      setConfirmDeleteEventId(null);
+      await onRefreshPlatformData();
+      onShowToast('Acara Dihapus', 'Jadwal aksi donor berhasil dihapus.');
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menghapus acara.', true);
+    }
+  };
+
+  const handleAdminEventCheckIn = async (eventId: string, e: React.FormEvent) => {
+    e.preventDefault();
+    const code = (checkInCodes[eventId] || '').trim();
+    if (!code) {
+      onShowToast('Kode Kosong', 'Masukkan hasil pindai QR, ID Pendonor (ND-...), Kode Peserta, atau No. HP.', true);
+      return;
+    }
+    const recordDonation = checkInRecordDonation[eventId] !== false;
+    setCheckingInEventId(eventId);
+    try {
+      const resp = await fetch(`/api/events/${encodeURIComponent(eventId)}/checkin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ code, recordDonation }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        registration?: { name: string; donationRecorded?: boolean };
+        error?: string;
+      };
+      if (!resp.ok || !data.registration) {
+        onShowToast('Check-in Gagal', data.error || 'Peserta atau pendonor tidak ditemukan.', true);
+        return;
+      }
+      setCheckInCodes((prev) => ({ ...prev, [eventId]: '' }));
+      await onRefreshPlatformData();
+      onShowToast(
+        'Check-in Berhasil',
+        `${data.registration.name} berhasil check-in${
+          data.registration.donationRecorded ? ' dan +1 donasi dicatat ke kartu digital.' : '.'
+        }`
+      );
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal memproses check-in QR.', true);
+    } finally {
+      setCheckingInEventId(null);
+    }
+  };
+
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const googleCallbackHere = `${currentOrigin}/auth/callback/google`;
 
@@ -643,10 +805,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-5 gap-1 mt-5">
+        <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-3 desk:grid-cols-6 gap-1 mt-5">
           {[
             { id: 'users' as const, label: 'Pengguna & Akses' },
             { id: 'moderation' as const, label: 'Stok & Moderasi' },
+            { id: 'events' as const, label: `Aksi Donor (${events.length})` },
             { id: 'donations' as const, label: 'Donasi & Komentar' },
             { id: 'seo' as const, label: 'SEO, AdSense & Situs' },
             { id: 'integrations' as const, label: 'Integrasi & Audit' },
@@ -1041,6 +1204,370 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   </div>
                 </div>
               ))
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Sub-tab 2b: Community Donor Events & QR Check-in */}
+      {subTab === 'events' && (
+        <div className="space-y-5">
+          <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="fluid-h2 font-extrabold">Buat Jadwal Aksi Donor / Mobil Unit Baru</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Publikasikan kegiatan donor darah komunitas agar pendonor dapat mendaftar RSVP dan check-in QR di lokasi.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSwitchTab('acara')}
+                className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-extrabold"
+              >
+                Lihat Halaman Aksi Donor ↗
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateEvent} className="grid grid-cols-1 sm:grid-cols-2 desk:grid-cols-3 gap-3.5">
+              <div className="sm:col-span-2">
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Judul Aksi Donor *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={evTitle}
+                  onChange={(e) => setEvTitle(e.target.value)}
+                  placeholder="Contoh: Aksi Donor Darah Mobil Unit PMI di Kantor Bupati"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Penyelenggara *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={evOrganizer}
+                  onChange={(e) => setEvOrganizer(e.target.value)}
+                  placeholder="UTD PMI & Komunitas"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Tanggal Acara *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={evDate}
+                  onChange={(e) => setEvDate(e.target.value)}
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm tabular-nums"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Mulai
+                  </label>
+                  <input
+                    type="time"
+                    value={evStartTime}
+                    onChange={(e) => setEvStartTime(e.target.value)}
+                    className="field-control w-full rounded-xl px-3 py-2 text-xs sm:text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Selesai
+                  </label>
+                  <input
+                    type="time"
+                    value={evEndTime}
+                    onChange={(e) => setEvEndTime(e.target.value)}
+                    className="field-control w-full rounded-xl px-3 py-2 text-xs sm:text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Kuota Pendonor
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={2000}
+                  value={evQuota}
+                  onChange={(e) => setEvQuota(Number(e.target.value) || 50)}
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Nama Lokasi / Gedung *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={evLocationName}
+                  onChange={(e) => setEvLocationName(e.target.value)}
+                  placeholder="Aula RSUD / Alun-alun / Kampus"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Kota / Kabupaten *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={evCity}
+                  onChange={(e) => setEvCity(e.target.value)}
+                  placeholder="Kab. Landak"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Kontak Panitia (WA)
+                </label>
+                <input
+                  type="tel"
+                  value={evContactPhone}
+                  onChange={(e) => setEvContactPhone(e.target.value)}
+                  placeholder="0812-xxxx-xxxx"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm tabular-nums"
+                />
+              </div>
+
+              <div className="sm:col-span-2 desk:col-span-3">
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Alamat Lengkap
+                </label>
+                <input
+                  type="text"
+                  value={evAddress}
+                  onChange={(e) => setEvAddress(e.target.value)}
+                  placeholder="Jl. Raya Ngabang No. ..."
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2 desk:col-span-3">
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Deskripsi / Informasi Tambahan
+                </label>
+                <textarea
+                  rows={2}
+                  value={evDescription}
+                  onChange={(e) => setEvDescription(e.target.value)}
+                  placeholder="Fasilitas konsumsi, syarat peserta, atau catatan panitia..."
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2 desk:col-span-3 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={creatingEvent}
+                  className="btn-cta px-5 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                >
+                  {creatingEvent ? 'Menyimpan...' : '+ Publikasikan Aksi Donor'}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <h2 className="fluid-h2 font-extrabold">Daftar Aksi Donor &amp; QR Check-in ({events.length})</h2>
+            {events.length === 0 ? (
+              <p className="text-xs surface-inset rounded-2xl p-5 text-center" style={{ color: 'var(--text-muted)' }}>
+                Belum ada acara aksi donor terdaftar.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {events.map((ev) => {
+                  const regs = ev.registrations || [];
+                  const checkedInCount = regs.filter((r) => r.status === 'checked_in').length;
+                  const expanded = Boolean(expandedEventIds[ev.id]);
+                  const recDonation = checkInRecordDonation[ev.id] !== false;
+                  return (
+                    <div key={ev.id} className="surface-inset rounded-2xl p-4 space-y-3">
+                      <div className="flex flex-col desk:flex-row desk:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                                ev.status === 'open'
+                                  ? 'pill-ok'
+                                  : ev.status === 'closed'
+                                    ? 'pill-warn'
+                                    : 'surface-card'
+                              }`}
+                            >
+                              {ev.status === 'open'
+                                ? 'Dibuka'
+                                : ev.status === 'closed'
+                                  ? 'Ditutup'
+                                  : 'Selesai'}
+                            </span>
+                            <span className="text-[11px] font-bold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                              {ev.id} · {ev.date} ({ev.startTime}-{ev.endTime})
+                            </span>
+                          </div>
+                          <h3 className="text-sm font-extrabold mt-1">{ev.title}</h3>
+                          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                            {ev.locationName} ({ev.city}) · Peserta {regs.length}/{ev.quota} · Hadir {checkedInCount}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <select
+                            value={ev.status}
+                            onChange={(e) =>
+                              void handleUpdateEventStatus(ev.id, e.target.value as DonorEventStatus)
+                            }
+                            className="field-control min-h-0 rounded-xl px-2.5 py-1.5 text-xs font-bold"
+                          >
+                            <option value="open">Dibuka</option>
+                            <option value="closed">Ditutup</option>
+                            <option value="completed">Selesai</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedEventIds((prev) => ({ ...prev, [ev.id]: !prev[ev.id] }))
+                            }
+                            className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                          >
+                            {expanded ? 'Tutup Peserta' : `Peserta (${regs.length})`}
+                          </button>
+
+                          {confirmDeleteEventId === ev.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteEvent(ev.id)}
+                                className="btn-cta min-h-0 px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                              >
+                                Ya, Hapus
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteEventId(null)}
+                                className="btn-tactile min-h-0 px-2.5 py-1.5 rounded-xl text-xs font-bold"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteEventId(ev.id)}
+                              className="pill-crit px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                            >
+                              Hapus
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Inline QR Check-in Bar */}
+                      <form
+                        onSubmit={(e) => void handleAdminEventCheckIn(ev.id, e)}
+                        className="surface-card rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2"
+                      >
+                        <input
+                          type="text"
+                          value={checkInCodes[ev.id] || ''}
+                          onChange={(e) =>
+                            setCheckInCodes((prev) => ({ ...prev, [ev.id]: e.target.value }))
+                          }
+                          placeholder="Pindai/tempel QR (NADIDONOR|ND-...), ID Pendonor, Kode Peserta, atau No. HP..."
+                          className="field-control flex-1 rounded-xl px-3 py-2 text-xs font-semibold"
+                        />
+                        <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer whitespace-nowrap px-1">
+                          <input
+                            type="checkbox"
+                            checked={recDonation}
+                            onChange={(e) =>
+                              setCheckInRecordDonation((prev) => ({
+                                ...prev,
+                                [ev.id]: e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 accent-rose-600 rounded"
+                          />
+                          <span>Catat +1 Donasi</span>
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={checkingInEventId === ev.id}
+                          className="btn-cta min-h-0 px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap disabled:opacity-60"
+                        >
+                          {checkingInEventId === ev.id ? 'Memproses...' : 'Check-in QR'}
+                        </button>
+                      </form>
+
+                      {expanded && (
+                        <div className="surface-card rounded-xl p-3 space-y-1.5">
+                          {regs.length === 0 ? (
+                            <p className="text-xs text-center py-2" style={{ color: 'var(--text-muted)' }}>
+                              Belum ada peserta mendaftar pada acara ini.
+                            </p>
+                          ) : (
+                            <div className="divide-y" style={{ borderColor: 'var(--border-control)' }}>
+                              {regs.map((r) => (
+                                <div
+                                  key={r.id}
+                                  className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <span className="font-extrabold">{r.name}</span>{' '}
+                                    <span className="font-bold" style={{ color: 'var(--accent)' }}>
+                                      ({r.bloodType})
+                                    </span>
+                                    <span className="block text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                      {r.phone} · Kode {r.id}
+                                      {r.donorId ? ` · Kartu ${r.donorId}` : ''}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                        r.status === 'checked_in' ? 'pill-ok' : 'pill-warn'
+                                      }`}
+                                    >
+                                      {r.status === 'checked_in' ? 'Sudah Check-in' : 'Terdaftar'}
+                                    </span>
+                                    {r.donationRecorded && (
+                                      <span className="pill-crit px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                                        +1 Donasi
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </section>
         </div>

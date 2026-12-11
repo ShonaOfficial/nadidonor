@@ -64,6 +64,16 @@ export function calculateEligibility(
   };
 }
 
+export function getNextEligibleDate(lastDonorDate?: string): Date | null {
+  if (!lastDonorDate) return null;
+  const last = new Date(lastDonorDate);
+  if (Number.isNaN(last.getTime())) return null;
+  const next = new Date(last);
+  next.setDate(next.getDate() + 60);
+  next.setHours(9, 0, 0, 0);
+  return next;
+}
+
 export function generateQRMatrix(seed: string): number[][] {
   const modules = 21;
   let hash = 2166136261;

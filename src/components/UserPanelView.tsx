@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BLOOD_TYPES } from '../constants/nadidonor';
 import type { AuthUser, BloodType, BookingTicket, Donor, TabId } from '../types/nadidonor';
 import { downloadDonorsAsContactsCsv, downloadDonorsAsVcf } from '../utils/contactExport';
+import { downloadDonorReminderICS } from '../utils/calendarIcs';
 import { uploadMediaToServer } from '../utils/mediaUpload';
-import { formatDateID } from '../utils/medical';
+import { calculateEligibility, formatDateID, getNextEligibleDate } from '../utils/medical';
 
 interface UserPanelViewProps {
   user: AuthUser | null;
@@ -15,6 +16,7 @@ interface UserPanelViewProps {
   onLoggedOut: () => void;
   onSwitchTab: (tab: TabId) => void;
   onSelectDonorCard: (donorId: string) => void;
+  onOpenCertificate?: (donor: Donor) => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
 }
 
@@ -33,6 +35,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   onLoggedOut,
   onSwitchTab,
   onSelectDonorCard,
+  onOpenCertificate,
   onShowToast,
 }) => {
   const [name, setName] = useState(user?.name || '');
@@ -42,6 +45,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   const [bloodType, setBloodType] = useState<BloodType>(user?.bloodType || 'O+');
   const [donorAvailable, setDonorAvailable] = useState<boolean>(user?.donorAvailable !== false);
   const [donorUnavailableReason, setDonorUnavailableReason] = useState(user?.donorUnavailableReason || '');
+  const [hideOnLeaderboard, setHideOnLeaderboard] = useState<boolean>(Boolean(user?.hideOnLeaderboard));
   const [togglingAvailability, setTogglingAvailability] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -91,6 +95,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
       setBloodType(user.bloodType || 'O+');
       setDonorAvailable(user.donorAvailable !== false);
       setDonorUnavailableReason(user.donorUnavailableReason || '');
+      setHideOnLeaderboard(Boolean(user.hideOnLeaderboard));
       if (user.role === 'admin') {
         void loadAdminUsers();
       }
@@ -231,6 +236,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
           bloodType,
           donorAvailable,
           donorUnavailableReason: donorAvailable ? '' : donorUnavailableReason.trim(),
+          hideOnLeaderboard,
         }),
       });
       const data = (await resp.json()) as { user?: AuthUser; error?: string };
@@ -573,6 +579,73 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
             Keluar dari Akun
           </button>
         </div>
+
+        {/* Pengingat Kelayakan Donor & Sertifikat Apresiasi */}
+        {linkedDonor && (() => {
+          const linkedElig = calculateEligibility(linkedDonor.lastDonorDate, linkedDonor.donorAvailable);
+          const nextEligible = getNextEligibleDate(linkedDonor.lastDonorDate) || new Date();
+          const donationCount = linkedDonor.donationCount || 0;
+          return (
+            <div className="surface-card rounded-3xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                  Pengingat Kelayakan Donor
+                </h2>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    linkedElig.unavailable ? 'pill-crit' : linkedElig.eligible ? 'pill-ok' : 'pill-warn'
+                  }`}
+                >
+                  {linkedElig.label}
+                </span>
+              </div>
+
+              <div className="surface-inset rounded-2xl p-3.5 text-xs space-y-1.5">
+                <p className="font-extrabold">
+                  {linkedElig.unavailable
+                    ? 'Status pendonor sedang dinonaktifkan.'
+                    : linkedElig.eligible
+                      ? 'Sudah Layak Donor Lagi!'
+                      : `Jadwal donor berikutnya: ${linkedElig.nextStr}`}
+                </p>
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  {linkedElig.unavailable
+                    ? 'Aktifkan kembali status pendonor Anda kapan saja saat sudah siap.'
+                    : linkedElig.eligible
+                      ? 'Interval 60 hari telah terpenuhi. Anda bisa booking UTD PMI atau mengikuti Aksi Donor Komunitas.'
+                      : `Donor terakhir tercatat ${formatDateID(linkedDonor.lastDonorDate)}. Simpan pengingat ke Kalender HP agar tidak terlewat.`}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {!linkedElig.unavailable && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadDonorReminderICS(linkedDonor, nextEligible);
+                      onShowToast(
+                        'Kalender Pengingat Diunduh',
+                        'File .ics berhasil diunduh untuk ditambahkan ke Kalender smartphone.'
+                      );
+                    }}
+                    className="btn-tactile flex-1 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap"
+                  >
+                    Kalender (.ics)
+                  </button>
+                )}
+                {onOpenCertificate && donationCount >= 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCertificate(linkedDonor)}
+                    className="btn-cta flex-1 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap"
+                  >
+                    Sertifikat Apresiasi
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </aside>
 
       {/* Right Column: Unified Profile & Digital Card Editor + Admin Donation Recorder */}
@@ -750,6 +823,25 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
                     />
                   </div>
                 )}
+              </div>
+
+              <div className="sm:col-span-2 surface-inset rounded-2xl p-3.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hideOnLeaderboard}
+                    onChange={(e) => setHideOnLeaderboard(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-rose-600 rounded shrink-0"
+                  />
+                  <span className="min-w-0">
+                    <span className="text-xs font-extrabold block">
+                      Sembunyikan nama saya di Papan Apresiasi (tampil anonim)
+                    </span>
+                    <span className="text-[11px] block mt-0.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      Jumlah donasi Anda tetap dihitung, namun nama Anda akan disamarkan sebagai &ldquo;Pendonor Anonim&rdquo; pada Papan Apresiasi Komunitas.
+                    </span>
+                  </span>
+                </label>
               </div>
             </div>
 

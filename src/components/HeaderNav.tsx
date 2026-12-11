@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AuthUser, TabId, ThemeMode } from '../types/nadidonor';
+import { PWAInstallButton } from './PWAControls';
 
 interface HeaderNavProps {
   activeTab: TabId;
@@ -15,6 +16,7 @@ const DESKTOP_TABS: { id: TabId; label: string }[] = [
   { id: 'bursa', label: 'Bursa Darah' },
   { id: 'daftar', label: 'Daftar Donor' },
   { id: 'request', label: 'Request Darah' },
+  { id: 'acara', label: 'Aksi Donor' },
   { id: 'kartu', label: 'Kartu Digital' },
   { id: 'utd', label: 'UTD & Cek' },
   { id: 'donasi', label: 'Donasi' },
@@ -198,8 +200,33 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             })}
           </nav>
 
-          {/* Right Controls: Theme Dropdown + Admin + User Account */}
+          {/* Right Controls: Mobile Acara Shortcut + PWA Install + Theme Dropdown + Admin + User Account */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSwitchTab('acara')}
+              aria-label="Aksi Donor & Papan Apresiasi"
+              title="Aksi Donor & Papan Apresiasi"
+              className="desk:hidden btn-tactile min-h-0 h-9 px-2.5 rounded-xl flex items-center gap-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
+              style={
+                activeTab === 'acara'
+                  ? { background: 'var(--accent)', color: '#ffffff', boxShadow: 'var(--shadow-cta)' }
+                  : undefined
+              }
+            >
+              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
+                />
+              </svg>
+              <span className="hidden xs:inline">Aksi</span>
+            </button>
+
+            <PWAInstallButton />
+
             <div ref={themeMenuRef} className="relative">
               <button
                 type="button"

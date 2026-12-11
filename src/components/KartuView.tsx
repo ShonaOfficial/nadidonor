@@ -8,8 +8,11 @@ import {
   exportDigitalCardPNG,
   formatDateID,
   getDonorMilestone,
+  getNextEligibleDate,
   resolveCardSkinPalette,
 } from '../utils/medical';
+import { downloadDonorReminderICS } from '../utils/calendarIcs';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { QrCodeImage } from './QrCodeImage';
 
 interface KartuViewProps {
@@ -28,6 +31,7 @@ interface KartuViewProps {
   ) => void;
   onCopyText: (text: string, title: string) => void;
   onOpenQrVerify: (donor: Donor) => void;
+  onOpenCertificate?: (donor: Donor) => void;
   onToggleDonorAvailability?: (donor: Donor, nextAvailable: boolean) => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
 }
@@ -50,15 +54,20 @@ export const KartuView: React.FC<KartuViewProps> = ({
   onRecordDonationToday,
   onCopyText,
   onOpenQrVerify,
+  onOpenCertificate,
   onToggleDonorAvailability,
   onShowToast,
 }) => {
+  const isOnline = useOnlineStatus();
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
   const [isFlipped, setIsFlipped] = useState(false);
   const [customDate, setCustomDate] = useState(todayStr);
   const [customLocation, setCustomLocation] = useState('UTD PMI Kabupaten Landak');
   const [customNote, setCustomNote] = useState('');
   const [showLogForm, setShowLogForm] = useState(false);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
 
   const donor = useMemo(
     () => donors.find((d) => d.id === selectedDonorId) || donors[0],
@@ -88,6 +97,7 @@ export const KartuView: React.FC<KartuViewProps> = ({
     .join('');
 
   const elig = calculateEligibility(donor.lastDonorDate, donor.donorAvailable);
+  const nextEligibleDate = getNextEligibleDate(donor.lastDonorDate) || new Date();
   const age = calculateAge(donor.dob);
   const rules = TRANSFUSION_RULES[donor.bloodType] || TRANSFUSION_RULES['O+'];
   const pal = resolveCardSkinPalette(cardSkin, appTheme);
@@ -98,6 +108,29 @@ export const KartuView: React.FC<KartuViewProps> = ({
   const handleDownloadPNG = async () => {
     await exportDigitalCardPNG({ ...donor, avatarUrl: avatarSrc }, cardSkin, appTheme);
     onShowToast('Kartu PNG Diunduh', `File Kartu-NadiDonor-${donor.id}.png siap digunakan.`);
+  };
+
+  const handleExportReminderICS = () => {
+    downloadDonorReminderICS(donor, nextEligibleDate);
+    onShowToast(
+      'Pengingat Kalender Diunduh',
+      `File .ics untuk jadwal donor berikutnya (${formatDateID(nextEligibleDate.toISOString().split('T')[0])}) siap ditambahkan ke Kalender HP.`
+    );
+  };
+
+  const handleEnableNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const result = await Notification.requestPermission();
+      setNotifPerm(result);
+      if (result === 'granted') {
+        onShowToast('Pengingat Browser Aktif', 'Anda akan mendapat pengingat ketika sudah memasuki masa layak donor.');
+      } else {
+        onShowToast('Izin Notifikasi Ditolak', 'Anda tetap bisa menyimpan jadwal ke Kalender (.ics).', true);
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const handleLogSubmit = (e: React.FormEvent) => {
@@ -119,7 +152,14 @@ export const KartuView: React.FC<KartuViewProps> = ({
       <div className="print:hidden space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="fluid-h1 font-extrabold">Kartu Donor Digital Interaktif</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="fluid-h1 font-extrabold">Kartu Donor Digital Interaktif</h1>
+            {!isOnline && (
+              <span className="pill-warn px-2.5 py-0.5 rounded-full text-[10px] font-extrabold">
+                Mode Offline — Kartu Tetap Siap Tampil
+              </span>
+            )}
+          </div>
           <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>
             Klik kartu untuk membalik 3D, pilih gaya kartu, verifikasi QR, atau unduh file PNG resolusi tinggi.
           </p>
@@ -508,7 +548,44 @@ export const KartuView: React.FC<KartuViewProps> = ({
               </button>
             )}
 
-            <div className="pt-3 border-t flex flex-col sm:flex-row gap-2" style={{ borderColor: 'var(--border-control)' }}>
+            {/* Pengingat Jadwal Donor Berikutnya (.ics & Notifikasi) */}
+            {!elig.unavailable && (
+              <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                    Pengingat Jadwal Donor
+                  </span>
+                  <span className="text-[11px] font-extrabold tabular-nums" style={{ color: 'var(--accent)' }}>
+                    {elig.eligible ? 'Siap Hari Ini' : elig.nextStr}
+                  </span>
+                </div>
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  {elig.eligible
+                    ? 'Anda sudah memenuhi interval 60 hari dan siap mendonor kembali. Simpan pengingat ke Kalender HP agar tidak terlewat.'
+                    : `Jeda pemulihan 60 hari berakhir pada ${formatDateID(nextEligibleDate.toISOString().split('T')[0])}.`}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportReminderICS}
+                    className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-[11px] font-extrabold"
+                  >
+                    Simpan ke Kalender (.ics)
+                  </button>
+                  {notifPerm === 'default' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleEnableNotifications()}
+                      className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-[11px] font-bold"
+                    >
+                      Aktifkan Pengingat Browser
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="pt-3 border-t flex flex-wrap gap-2" style={{ borderColor: 'var(--border-control)' }}>
               {canRecordDonation ? (
                 <button
                   type="button"
@@ -529,6 +606,25 @@ export const KartuView: React.FC<KartuViewProps> = ({
               >
                 Cetak / PDF
               </button>
+              {onOpenCertificate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (count < 1) {
+                      onShowToast(
+                        'Minimal 1x Donasi Tercatat',
+                        'Catat minimal 1 riwayat donor terlebih dahulu untuk menerbitkan Sertifikat Apresiasi.',
+                        true
+                      );
+                      return;
+                    }
+                    onOpenCertificate(donor);
+                  }}
+                  className="py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-cta shrink-0"
+                >
+                  Sertifikat Apresiasi
+                </button>
+              )}
             </div>
 
             {isOwner && (

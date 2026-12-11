@@ -25,6 +25,7 @@ interface BursaViewProps {
   onSwitchTab: (tab: TabId) => void;
   onOpenHelpModal: (reqId: string) => void;
   onOpenMatchModal: (reqId: string) => void;
+  onOpenPosterModal: (req: BloodRequest) => void;
   onDeleteRequest: (reqId: string) => void;
   onClearDemoRequests?: () => Promise<void>;
   isAdmin?: boolean;
@@ -47,12 +48,14 @@ export const BursaView: React.FC<BursaViewProps> = ({
   onSwitchTab,
   onOpenHelpModal,
   onOpenMatchModal,
+  onOpenPosterModal,
   onDeleteRequest,
   onClearDemoRequests,
   isAdmin = false,
   onCopyText,
 }) => {
   const [search, setSearch] = useState('');
+  const [cityFilter, setCityFilter] = useState('ALL');
   const [componentFilter, setComponentFilter] = useState<BloodComponent | 'ALL'>('ALL');
   const [sortBy, setSortBy] = useState<SortOption>('urgency');
   const [hideFulfilled, setHideFulfilled] = useState(false);
@@ -79,6 +82,14 @@ export const BursaView: React.FC<BursaViewProps> = ({
     return map;
   }, [requests]);
 
+  const availableCities = useMemo(() => {
+    const set = new Set<string>();
+    requests.forEach((r) => {
+      if (r.city?.trim()) set.add(r.city.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [requests]);
+
   const filteredRequests = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = requests.filter((r) => {
@@ -86,6 +97,9 @@ export const BursaView: React.FC<BursaViewProps> = ({
       if (filterBloodType !== 'ALL' && r.bloodType !== filterBloodType) return false;
       if (filterUrgency !== 'ALL' && r.urgency !== filterUrgency) return false;
       if (componentFilter !== 'ALL' && r.component !== componentFilter) return false;
+      if (cityFilter !== 'ALL' && (r.city || '').trim().toLowerCase() !== cityFilter.toLowerCase()) {
+        return false;
+      }
       if (q) {
         const hay = `${r.patientName} ${r.hospital} ${r.city} ${r.diagnosis} ${r.ward} ${r.mrn} ${r.doctor}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -110,7 +124,7 @@ export const BursaView: React.FC<BursaViewProps> = ({
       }
       return 0; // newest keeps insertion order
     });
-  }, [requests, hideFulfilled, filterBloodType, filterUrgency, componentFilter, search, sortBy]);
+  }, [requests, hideFulfilled, filterBloodType, filterUrgency, componentFilter, cityFilter, search, sortBy]);
 
   const totalOpenBags = useMemo(
     () => requests.reduce((sum, r) => sum + Math.max(0, r.bagsNeeded - r.bagsFulfilled), 0),
@@ -246,6 +260,13 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
                 Dukung Donasi
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onSwitchTab('acara')}
+              className="px-3.5 py-2.5 rounded-xl text-xs font-extrabold btn-tactile whitespace-nowrap"
+            >
+              Aksi Donor
+            </button>
             <button
               type="button"
               onClick={() => onSwitchTab('request')}
@@ -482,6 +503,19 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
+              value={cityFilter}
+              onChange={(e) => setCityFilter(e.target.value)}
+              className="rounded-xl px-3 py-2 text-xs font-bold field-control flex-1 sm:w-40"
+              aria-label="Filter Wilayah Kota"
+            >
+              <option value="ALL">Semua Wilayah</option>
+              {availableCities.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <select
               value={componentFilter}
               onChange={(e) => setComponentFilter(e.target.value as BloodComponent | 'ALL')}
               className="rounded-xl px-3 py-2 text-xs font-bold field-control flex-1 sm:w-44"
@@ -589,6 +623,7 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
               type="button"
               onClick={() => {
                 setSearch('');
+                setCityFilter('ALL');
                 setComponentFilter('ALL');
                 setHideFulfilled(false);
                 onSetFilterBloodType('ALL');
@@ -812,6 +847,13 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
                       className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[40px] truncate whitespace-nowrap"
                     >
                       Salin Broadcast WA
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenPosterModal(req)}
+                      className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[40px] truncate whitespace-nowrap"
+                    >
+                      Buat Poster
                     </button>
 
                     {!isDone && (

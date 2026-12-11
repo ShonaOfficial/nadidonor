@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
+  DEFAULT_EVENTS,
   DEFAULT_REQUESTS,
   DEFAULT_SITE_SETTINGS,
   DEFAULT_STOCK_DATA,
@@ -15,6 +16,7 @@ import type {
   DonationComment,
   DonationSettings,
   Donor,
+  DonorEvent,
   SiteSettings,
   UserDonorPreference,
 } from '../src/types/nadidonor.ts';
@@ -40,6 +42,7 @@ export interface ServerUser {
   linkedDonorId?: string;
   donorAvailable?: boolean;
   donorUnavailableReason?: string;
+  hideOnLeaderboard?: boolean;
   googleLinked?: boolean;
   turnstileVerified?: boolean;
   createdAt: string;
@@ -61,6 +64,7 @@ export interface PublicUser {
   linkedDonorId?: string;
   donorAvailable?: boolean;
   donorUnavailableReason?: string;
+  hideOnLeaderboard?: boolean;
   googleLinked?: boolean;
   hasPassword?: boolean;
   turnstileVerified?: boolean;
@@ -106,6 +110,7 @@ export interface NadiDonorStore {
   donors: Donor[];
   requests: BloodRequest[];
   bookings: BookingTicket[];
+  events: DonorEvent[];
   stockData: BloodStockItem[];
   siteSettings: SiteSettings;
   donationSettings: DonationSettings;
@@ -125,6 +130,7 @@ function createInitialStore(): NadiDonorStore {
     donors: structuredClone(DEFAULT_DONORS),
     requests: structuredClone(DEFAULT_REQUESTS),
     bookings: [],
+    events: structuredClone(DEFAULT_EVENTS),
     stockData: structuredClone(DEFAULT_STOCK_DATA),
     siteSettings: structuredClone(DEFAULT_SITE_SETTINGS),
     donationSettings: structuredClone(DEFAULT_DONATION_SETTINGS),
@@ -204,6 +210,10 @@ export function loadStore(): NadiDonorStore {
                 typeof u.donorUnavailableReason === 'string'
                   ? u.donorUnavailableReason
                   : pref?.donorUnavailableReason || '',
+              hideOnLeaderboard:
+                typeof u.hideOnLeaderboard === 'boolean'
+                  ? u.hideOnLeaderboard
+                  : Boolean(pref?.hideOnLeaderboard),
             };
           })
         : [];
@@ -213,6 +223,7 @@ export function loadStore(): NadiDonorStore {
         donors: Array.isArray(parsed.donors) ? parsed.donors : initial.donors,
         requests: Array.isArray(parsed.requests) ? parsed.requests : initial.requests,
         bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
+        events: Array.isArray(parsed.events) ? parsed.events : initial.events,
         stockData: Array.isArray(parsed.stockData) && parsed.stockData.length > 0 ? parsed.stockData : initial.stockData,
         siteSettings:
           parsed.siteSettings && typeof parsed.siteSettings === 'object'
@@ -253,6 +264,7 @@ async function persistFullStoreToD1(store: NadiDonorStore): Promise<void> {
     ['donors', store.donors],
     ['requests', store.requests],
     ['bookings', store.bookings],
+    ['events', store.events],
     ['stockData', store.stockData],
     ['siteSettings', store.siteSettings],
     ['donationSettings', store.donationSettings],
@@ -363,6 +375,7 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
         ['donors', local.donors],
         ['requests', local.requests],
         ['bookings', local.bookings],
+        ['events', local.events],
         ['stockData', local.stockData],
         ['siteSettings', local.siteSettings],
         ['donationSettings', local.donationSettings],
@@ -390,6 +403,8 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
           local.requests = parsed;
         } else if (row.collection_key === 'bookings' && Array.isArray(parsed)) {
           local.bookings = parsed;
+        } else if (row.collection_key === 'events' && Array.isArray(parsed)) {
+          local.events = parsed;
         } else if (row.collection_key === 'stockData' && Array.isArray(parsed) && parsed.length > 0) {
           local.stockData = parsed;
         } else if (row.collection_key === 'siteSettings' && parsed && typeof parsed === 'object') {
@@ -432,6 +447,7 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
           linkedDonorId: r.linked_donor_id || undefined,
           donorAvailable: pref ? pref.donorAvailable !== false : true,
           donorUnavailableReason: pref?.donorUnavailableReason || '',
+          hideOnLeaderboard: Boolean(pref?.hideOnLeaderboard),
           createdAt: r.created_at,
           updatedAt: r.updated_at,
           lastLoginAt: r.last_login_at,
@@ -466,6 +482,7 @@ export function saveStore(store: NadiDonorStore): void {
     nextPrefs[u.id] = {
       donorAvailable: u.donorAvailable !== false,
       donorUnavailableReason: u.donorUnavailableReason || '',
+      hideOnLeaderboard: Boolean(u.hideOnLeaderboard),
     };
   }
   store.userDonorPrefs = nextPrefs;
@@ -498,6 +515,7 @@ export function toPublicUser(user: ServerUser): PublicUser {
     ...safe,
     donorAvailable: user.donorAvailable !== false,
     donorUnavailableReason: user.donorUnavailableReason || '',
+    hideOnLeaderboard: Boolean(user.hideOnLeaderboard),
     googleLinked: Boolean(user.googleLinked || user.provider === 'google'),
     hasPassword: Boolean(passwordHash),
   };

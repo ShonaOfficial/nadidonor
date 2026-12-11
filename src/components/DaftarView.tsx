@@ -105,6 +105,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
   // Directory Filter State
   const [dirSearch, setDirSearch] = useState('');
   const [dirBloodFilter, setDirBloodFilter] = useState<BloodType | 'ALL'>('ALL');
+  const [dirCityFilter, setDirCityFilter] = useState('ALL');
   const [dirOnlyReady, setDirOnlyReady] = useState(false);
 
   const myLinkedDonor = useMemo(() => {
@@ -150,10 +151,21 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
     return list;
   }, [currentUser?.city]);
 
+  const directoryCities = useMemo(() => {
+    const set = new Set<string>();
+    donors.forEach((d) => {
+      if (d.city?.trim()) set.add(d.city.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [donors]);
+
   const filteredDonors = useMemo(() => {
     const q = dirSearch.trim().toLowerCase();
     return donors.filter((d) => {
       if (dirBloodFilter !== 'ALL' && d.bloodType !== dirBloodFilter) return false;
+      if (dirCityFilter !== 'ALL' && (d.city || '').trim().toLowerCase() !== dirCityFilter.toLowerCase()) {
+        return false;
+      }
       if (dirOnlyReady && !calculateEligibility(d.lastDonorDate, d.donorAvailable).eligible) return false;
       if (q) {
         const hay = `${d.name} ${d.id} ${d.city} ${d.phone} ${d.bloodType}`.toLowerCase();
@@ -161,7 +173,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
       }
       return true;
     });
-  }, [donors, dirSearch, dirBloodFilter, dirOnlyReady]);
+  }, [donors, dirSearch, dirBloodFilter, dirCityFilter, dirOnlyReady]);
 
   const handleNikChange = (val: string) => {
     setNik(val.replace(/\D/g, '').slice(0, 16));
@@ -1301,6 +1313,19 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
               className="flex-1 rounded-xl px-3.5 py-2 text-xs sm:text-sm field-control"
             />
             <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={dirCityFilter}
+                onChange={(e) => setDirCityFilter(e.target.value)}
+                className="rounded-xl px-3 py-2 text-xs font-bold field-control"
+                aria-label="Filter Wilayah Pendonor"
+              >
+                <option value="ALL">Semua Wilayah</option>
+                {directoryCities.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
               <select
                 value={dirBloodFilter}
                 onChange={(e) => setDirBloodFilter(e.target.value as BloodType | 'ALL')}

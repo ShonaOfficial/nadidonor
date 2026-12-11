@@ -5,6 +5,7 @@ import type {
   BloodType,
   DonationSettings,
   Donor,
+  DonorEvent,
   SiteSettings,
   UtdLocation,
 } from '../types/nadidonor';
@@ -55,6 +56,7 @@ export const STORAGE_KEYS = {
   SELECTED_DONOR: 'nadidonor_v3_selected_donor',
   CARD_SKIN: 'nadidonor_v3_card_skin',
   STOCK: 'nadidonor_v3_stock',
+  EVENTS: 'nadidonor_v3_events',
 };
 
 export const BLOOD_TYPES: BloodType[] = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -374,3 +376,63 @@ export const DEFAULT_REQUESTS: BloodRequest[] = [
     pledges: [],
   },
 ];
+
+export const DEFAULT_EVENTS: DonorEvent[] = [
+  {
+    id: 'EVT-2026-01',
+    title: 'Aksi Donor Darah Rutin & Mobil Unit PMI Ngabang',
+    organizer: 'UTD PMI Kabupaten Landak & Komunitas NadiDonor',
+    date: '2026-12-20',
+    startTime: '08:30',
+    endTime: '14:00',
+    locationName: 'Aula Kantor Bupati Landak / Halaman Parkir Utama',
+    address: 'Jl. Raya Ngabang - Pontianak Km. 3, Ngabang',
+    city: 'Kab. Landak',
+    quota: 80,
+    description:
+      'Kegiatan donor darah massal sukarela untuk menjaga stok darah libur akhir tahun. Tersedia layanan pemeriksaan hemoglobin, tensi darah gratis, serta konsumsi pemulihan pendonor.',
+    contactPhone: '0563-21455',
+    status: 'open',
+    createdAt: '2026-12-01T08:00:00.000Z',
+    registrations: [
+      {
+        id: 'REG-EVT-101',
+        donorId: 'ND-2026-8841',
+        name: 'Rizky Pratama Putra',
+        phone: '081256789012',
+        bloodType: 'O+',
+        status: 'registered',
+        registeredAt: '2026-12-05T10:15:00.000Z',
+      },
+    ],
+  },
+  {
+    id: 'EVT-2026-02',
+    title: 'Gerakan Donor Darah Peduli Sesama Pontianak',
+    organizer: 'UTD PMI Kota Pontianak',
+    date: '2026-12-27',
+    startTime: '09:00',
+    endTime: '15:00',
+    locationName: 'UTD PMI Kota Pontianak (Ruang Donor Utama)',
+    address: 'Jl. Ahmad Yani No. 22, Pontianak Selatan',
+    city: 'Kota Pontianak',
+    quota: 100,
+    description:
+      'Donor darah sukarela dan edukasi donor apheresis bersama relawan medis PMI Kota Pontianak. Bawa Kartu Digital NadiDonor Anda untuk proses check-in QR lebih cepat.',
+    contactPhone: '0561-732888',
+    status: 'open',
+    createdAt: '2026-12-02T09:00:00.000Z',
+    registrations: [
+      {
+        id: 'REG-EVT-102',
+        donorId: 'ND-2026-4190',
+        name: 'Maria Fransiska Sinta',
+        phone: '085245112233',
+        bloodType: 'O-',
+        status: 'registered',
+        registeredAt: '2026-12-06T11:30:00.000Z',
+      },
+    ],
+  },
+];
+

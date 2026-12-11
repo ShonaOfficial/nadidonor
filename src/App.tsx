@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AdminPanelView } from './components/AdminPanelView';
+import { AcaraView } from './components/AcaraView';
+import { AdminPanelView, type AdminSubTab } from './components/AdminPanelView';
 import { AuthModal } from './components/AuthModal';
 import { BursaView } from './components/BursaView';
+import { CertificateModal } from './components/CertificateModal';
 import { DaftarView, type BulkDonorItemInput } from './components/DaftarView';
 import { DonasiView } from './components/DonasiView';
+import { EmergencyPosterModal } from './components/EmergencyPosterModal';
 import { HeaderNav } from './components/HeaderNav';
 import { KartuView } from './components/KartuView';
 import {
@@ -13,6 +16,7 @@ import {
   HelpDonorModal,
   QrVerifyModal,
 } from './components/Modals';
+import { OfflineIndicator } from './components/PWAControls';
 import { RequestView } from './components/RequestView';
 import { SeoHeadManager } from './components/SeoHeadManager';
 import { ToastStack } from './components/ToastStack';
@@ -21,6 +25,7 @@ import { UtdView } from './components/UtdView';
 import {
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
+  DEFAULT_EVENTS,
   DEFAULT_SITE_SETTINGS,
   DEFAULT_STOCK_DATA,
   STORAGE_KEYS,
@@ -36,6 +41,7 @@ import type {
   CardSkin,
   DonationSettings,
   Donor,
+  DonorEvent,
   SiteSettings,
   TabId,
   ThemeMode,
@@ -57,6 +63,7 @@ const TAB_PATHS: Record<TabId, string> = {
   bursa: '/',
   daftar: '/daftar',
   request: '/request',
+  acara: '/acara',
   kartu: '/kartu',
   utd: '/utd',
   donasi: '/donasi',
@@ -71,6 +78,8 @@ function getTabFromPath(pathname: string): TabId {
       return 'daftar';
     case 'request':
       return 'request';
+    case 'acara':
+      return 'acara';
     case 'kartu':
       return 'kartu';
     case 'utd':
@@ -88,6 +97,17 @@ function getTabFromPath(pathname: string): TabId {
   }
 }
 
+function readCachedArray<T>(key: string, fallback: T[]): T[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as T[]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
   const [appTheme, setAppTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.THEME) as ThemeMode | null;
@@ -98,9 +118,14 @@ export default function App() {
     if (typeof window === 'undefined') return 'bursa';
     return getTabFromPath(window.location.pathname);
   });
-  const [donors, setDonors] = useState<Donor[]>(DEFAULT_DONORS);
+  const [donors, setDonors] = useState<Donor[]>(() =>
+    readCachedArray<Donor>(STORAGE_KEYS.DONORS, DEFAULT_DONORS)
+  );
   const [requests, setRequests] = useState<BloodRequest[]>([]);
   const [bookings, setBookings] = useState<BookingTicket[]>([]);
+  const [events, setEvents] = useState<DonorEvent[]>(() =>
+    readCachedArray<DonorEvent>(STORAGE_KEYS.EVENTS, DEFAULT_EVENTS)
+  );
   const [stockData, setStockData] = useState<BloodStockItem[]>(DEFAULT_STOCK_DATA);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [donationSettings, setDonationSettings] = useState<DonationSettings>(
@@ -133,6 +158,10 @@ export default function App() {
   const [bookingUtdId, setBookingUtdId] = useState<string | null>(null);
   const [qrVerifyDonor, setQrVerifyDonor] = useState<Donor | null>(null);
   const [editingDonor, setEditingDonor] = useState<Donor | null>(null);
+  const [posterRequest, setPosterRequest] = useState<BloodRequest | null>(null);
+  const [certificateDonor, setCertificateDonor] = useState<Donor | null>(null);
+  const [adminInitialSubTab, setAdminInitialSubTab] = useState<AdminSubTab | undefined>(undefined);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -169,23 +198,37 @@ export default function App() {
         donors?: Donor[];
         requests?: BloodRequest[];
         bookings?: BookingTicket[];
+        events?: DonorEvent[];
         stockData?: BloodStockItem[];
         siteSettings?: SiteSettings;
         donationSettings?: DonationSettings;
       };
       if (Array.isArray(data.donors)) {
         setDonors(data.donors);
+        try {
+          localStorage.setItem(STORAGE_KEYS.DONORS, JSON.stringify(data.donors));
+        } catch {
+          // ignore storage quota errors
+        }
         setSelectedDonorId((prev) =>
           data.donors!.some((d) => d.id === prev) ? prev : data.donors![0]?.id || ''
         );
       }
       if (Array.isArray(data.requests)) setRequests(data.requests);
       if (Array.isArray(data.bookings)) setBookings(data.bookings);
+      if (Array.isArray(data.events)) {
+        setEvents(data.events);
+        try {
+          localStorage.setItem(STORAGE_KEYS.EVENTS, JSON.stringify(data.events));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
       if (Array.isArray(data.stockData) && data.stockData.length > 0) setStockData(data.stockData);
       if (data.siteSettings) setSiteSettings(data.siteSettings);
       if (data.donationSettings) setDonationSettings(data.donationSettings);
     } catch {
-      // keep fallback state
+      // keep cached/fallback state (supports offline Kartu Digital)
     }
   }, []);
 
@@ -198,6 +241,13 @@ export default function App() {
     } catch {
       setCurrentUser(null);
     }
+  }, []);
+
+  // Listen for Google Maps Demo Key quota exceeded events
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
   // Sync browser Back/Forward buttons with activeTab
@@ -767,6 +817,71 @@ export default function App() {
     }
   };
 
+  // Handlers: Community Donor Events & QR Check-in
+  const handleRegisterEvent = async (
+    eventId: string,
+    payload: { name: string; phone: string; bloodType: BloodType; donorId?: string }
+  ): Promise<boolean> => {
+    try {
+      const resp = await fetch(`/api/events/${encodeURIComponent(eventId)}/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        registration?: { id: string; name: string };
+        error?: string;
+      };
+      if (!resp.ok || !data.registration) {
+        showToast('Pendaftaran Gagal', data.error || 'Tidak dapat mendaftar pada aksi donor ini.', true);
+        return false;
+      }
+      await refreshPlatformData();
+      showToast(
+        'Terdaftar di Aksi Donor',
+        `Atas nama ${data.registration.name} (Kode ${data.registration.id}). Tunjukkan Kartu QR saat hadir.`
+      );
+      return true;
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal mengirim pendaftaran aksi donor.', true);
+      return false;
+    }
+  };
+
+  const handleCheckInEvent = async (
+    eventId: string,
+    payload: { code: string; recordDonation: boolean }
+  ): Promise<boolean> => {
+    try {
+      const resp = await fetch(`/api/events/${encodeURIComponent(eventId)}/checkin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        registration?: { name: string; donationRecorded?: boolean };
+        error?: string;
+      };
+      if (!resp.ok || !data.registration) {
+        showToast('Check-in Gagal', data.error || 'Kode QR atau peserta tidak ditemukan.', true);
+        return false;
+      }
+      await refreshPlatformData();
+      showToast(
+        'Check-in QR Berhasil',
+        `${data.registration.name} berhasil hadir${
+          data.registration.donationRecorded ? ' dan +1 donasi dicatat otomatis.' : '.'
+        }`
+      );
+      return true;
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal memproses check-in QR.', true);
+      return false;
+    }
+  };
+
   const handleExportBackup = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -774,6 +889,7 @@ export default function App() {
       donors,
       requests,
       bookings,
+      events,
       stockData,
       siteSettings,
       donationSettings,
@@ -869,6 +985,27 @@ export default function App() {
     <div className="min-h-screen flex flex-col selection:bg-rose-500 selection:text-white">
       <SeoHeadManager settings={siteSettings} />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <OfflineIndicator />
+
+      {/* Google Maps Demo Key Quota Warning Banner (shown only if quota is exceeded) */}
+      {gmpQuotaExceeded && (
+        <div
+          className="sticky top-0 z-50 bg-amber-600 text-white px-4 py-2.5 text-xs font-bold flex flex-wrap items-center justify-center gap-2 text-center shadow-md print:hidden"
+          role="alert"
+        >
+          <span>
+            Kuota sementara Google Maps Demo Key telah tercapai. Untuk melanjutkan pemakaian peta penuh, hubungkan kunci API proyek Cloud Anda sendiri.
+          </span>
+          <a
+            href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline font-extrabold whitespace-nowrap"
+          >
+            Pelajari Selengkapnya ↗
+          </a>
+        </div>
+      )}
 
       <HeaderNav
         activeTab={activeTab}
@@ -896,6 +1033,7 @@ export default function App() {
             onSwitchTab={switchTab}
             onOpenHelpModal={(id) => setHelpRequestId(id)}
             onOpenMatchModal={(id) => setMatchRequestId(id)}
+            onOpenPosterModal={(req) => setPosterRequest(req)}
             onDeleteRequest={handleDeleteRequest}
             onClearDemoRequests={handleClearDemoRequests}
             isAdmin={currentUser?.role === 'admin'}
@@ -936,6 +1074,26 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'acara' && (
+          <AcaraView
+            events={events}
+            donors={donors}
+            currentUser={currentUser}
+            onRegisterEvent={handleRegisterEvent}
+            onCheckInEvent={handleCheckInEvent}
+            onOpenAdminEvents={() => {
+              setAdminInitialSubTab('events');
+              switchTab('admin');
+            }}
+            onSelectDonorCard={(id) => {
+              setSelectedDonorId(id);
+              switchTab('kartu');
+            }}
+            onOpenCertificate={(d) => setCertificateDonor(d)}
+            onShowToast={showToast}
+          />
+        )}
+
         {activeTab === 'kartu' && (
           <KartuView
             currentUser={currentUser}
@@ -948,6 +1106,7 @@ export default function App() {
             onRecordDonationToday={handleRecordDonationToday}
             onCopyText={copyText}
             onOpenQrVerify={(d) => setQrVerifyDonor(d)}
+            onOpenCertificate={(d) => setCertificateDonor(d)}
             onToggleDonorAvailability={handleToggleDonorAvailability}
             onShowToast={showToast}
           />
@@ -964,6 +1123,7 @@ export default function App() {
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
             onResetDemoData={handleResetDemoData}
+            onShowToast={showToast}
           />
         )}
 
@@ -998,6 +1158,7 @@ export default function App() {
               setSelectedDonorId(id);
               switchTab('kartu');
             }}
+            onOpenCertificate={(d) => setCertificateDonor(d)}
             onShowToast={showToast}
           />
         )}
@@ -1007,11 +1168,13 @@ export default function App() {
             currentUser={currentUser}
             authConfig={authConfig}
             requests={requests}
+            events={events}
             stockData={stockData}
             siteSettings={siteSettings}
             onSiteSettingsUpdated={setSiteSettings}
             donationSettings={donationSettings}
             onDonationSettingsUpdated={setDonationSettings}
+            initialSubTab={adminInitialSubTab}
             onSwitchTab={switchTab}
             onCopyText={copyText}
             onRefreshPlatformData={refreshPlatformData}
@@ -1101,6 +1264,18 @@ export default function App() {
         donor={editingDonor}
         onClose={() => setEditingDonor(null)}
         onSave={handleSaveEditedDonor}
+      />
+
+      <EmergencyPosterModal
+        request={posterRequest}
+        onClose={() => setPosterRequest(null)}
+        onShowToast={showToast}
+      />
+
+      <CertificateModal
+        donor={certificateDonor}
+        onClose={() => setCertificateDonor(null)}
+        onShowToast={showToast}
       />
     </div>
   );

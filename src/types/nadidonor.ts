@@ -1,6 +1,6 @@
 export type ThemeMode = 'glass' | 'neon' | 'neumorph';
 export type CardSkin = 'sync' | 'crimson' | 'obsidian' | 'platinum';
-export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'donasi' | 'akun' | 'admin';
+export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'acara' | 'donasi' | 'akun' | 'admin';
 
 export type AuthProvider = 'google' | 'email';
 export type UserRole = 'user' | 'admin';
@@ -20,6 +20,7 @@ export interface AuthUser {
   linkedDonorId?: string;
   donorAvailable?: boolean;
   donorUnavailableReason?: string;
+  hideOnLeaderboard?: boolean;
   googleLinked?: boolean;
   hasPassword?: boolean;
   turnstileVerified?: boolean;
@@ -92,6 +93,7 @@ export interface Donor {
   phoneOnlyRegistration?: boolean;
   donorAvailable?: boolean;
   donorUnavailableReason?: string;
+  hideOnLeaderboard?: boolean;
   donations?: DonationRecord[];
 }
 
@@ -228,4 +230,42 @@ export interface DonationComment {
 export interface UserDonorPreference {
   donorAvailable: boolean;
   donorUnavailableReason?: string;
+  hideOnLeaderboard?: boolean;
+}
+
+export type DonorEventStatus = 'open' | 'closed' | 'full' | 'completed' | 'cancelled';
+
+export interface DonorEventRegistration {
+  id: string;
+  userId?: string;
+  donorId?: string;
+  name: string;
+  phone: string;
+  bloodType: BloodType;
+  registeredAt: string;
+  checkedInAt?: string;
+  checkedInBy?: string;
+  donationRecorded?: boolean;
+  status: 'registered' | 'checked_in' | 'cancelled';
+}
+
+export interface DonorEvent {
+  id: string;
+  title: string;
+  organizer: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  locationName: string;
+  address: string;
+  city: string;
+  quota: number;
+  description: string;
+  contactPhone?: string;
+  contactWhatsapp?: string;
+  status: DonorEventStatus;
+  registrations: DonorEventRegistration[];
+  createdByUserId?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
