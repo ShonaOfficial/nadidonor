@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { COMPONENT_NAMES } from '../data/constants';
+import { COMPONENT_NAMES } from '../constants/nadidonor';
 import type {
   BloodComponent,
   BloodRequest,

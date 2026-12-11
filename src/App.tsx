@@ -22,7 +22,7 @@ import {
   DEFAULT_STOCK_DATA,
   STORAGE_KEYS,
   UTD_LIST,
-} from './data/constants';
+} from './constants/nadidonor';
 import type {
   AuthConfig,
   AuthUser,

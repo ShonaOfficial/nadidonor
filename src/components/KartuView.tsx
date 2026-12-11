@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { TRANSFUSION_RULES } from '../data/constants';
+import { TRANSFUSION_RULES } from '../constants/nadidonor';
 import type { CardSkin, Donor, ThemeMode } from '../types/nadidonor';
 import {
   buildDonorQrPayload,

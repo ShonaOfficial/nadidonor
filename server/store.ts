@@ -4,7 +4,7 @@ import {
   DEFAULT_DONORS,
   DEFAULT_REQUESTS,
   DEFAULT_STOCK_DATA,
-} from '../src/data/constants.ts';
+} from '../src/constants/nadidonor.ts';
 import type {
   BloodRequest,
   BloodStockItem,

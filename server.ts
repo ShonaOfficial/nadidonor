@@ -42,7 +42,7 @@ import {
   DEFAULT_REQUESTS,
   DEFAULT_STOCK_DATA,
   UTD_LIST,
-} from './src/data/constants.ts';
+} from './src/constants/nadidonor.ts';
 import type { BloodType, UrgencyLevel } from './src/types/nadidonor.ts';
 
 dotenv.config();

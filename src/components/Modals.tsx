@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BLOOD_TYPES, TRANSFUSION_RULES, UTD_LIST } from '../data/constants';
+import { BLOOD_TYPES, TRANSFUSION_RULES, UTD_LIST } from '../constants/nadidonor';
 import type { BloodRequest, BloodType, Donor } from '../types/nadidonor';
 import { buildDonorQrPayload, calculateEligibility, findCompatibleDonors, formatDateID } from '../utils/medical';
 import { QrCodeImage } from './QrCodeImage';

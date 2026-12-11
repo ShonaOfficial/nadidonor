@@ -1,4 +1,4 @@
-import { TRANSFUSION_RULES } from '../data/constants';
+import { TRANSFUSION_RULES } from '../constants/nadidonor';
 import type { BloodType, CardSkin, Donor, ThemeMode } from '../types/nadidonor';
 
 export function calculateAge(dobStr: string): number | null {

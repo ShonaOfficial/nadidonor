@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { BLOOD_TYPES, TRANSFUSION_RULES, UTD_LIST } from '../data/constants';
+import { BLOOD_TYPES, TRANSFUSION_RULES, UTD_LIST } from '../constants/nadidonor';
 import type { BloodType, BookingTicket, TabId } from '../types/nadidonor';
 import { formatDateID } from '../utils/medical';
 

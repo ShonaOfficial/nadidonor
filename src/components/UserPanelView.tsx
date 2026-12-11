@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BLOOD_TYPES } from '../data/constants';
+import { BLOOD_TYPES } from '../constants/nadidonor';
 import type { AuthConfig, AuthUser, BloodType, BookingTicket, Donor, TabId } from '../types/nadidonor';
 import { uploadMediaToServer } from '../utils/mediaUpload';
 
