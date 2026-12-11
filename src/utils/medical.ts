@@ -122,9 +122,10 @@ export function buildDonorQrPayload(donor: Donor): string {
   return `NADIDONOR|${donor.id}|${donor.bloodType}|${donor.city}`;
 }
 
-function loadImageElement(src: string): Promise<HTMLImageElement> {
+function loadImageElement(src: string, withCors = false): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    if (withCors) img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('Image load failed'));
     img.src = src;
@@ -185,23 +186,72 @@ export async function exportDigitalCardPNG(
   ctx.fillText(donor.bloodType, W - 128, 144);
   ctx.textAlign = 'left';
 
-  // ID & Name
+  // Profile Photo Portrait (Rounded Box on Left)
+  const photoX = 56;
+  const photoY = 200;
+  const photoSize = 164;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(photoX, photoY, photoSize, photoSize, 26);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.stroke();
+  ctx.clip();
+
+  let drewPhoto = false;
+  if (donor.avatarUrl) {
+    try {
+      const avatarImg = await loadImageElement(donor.avatarUrl, true);
+      const scale = Math.max(photoSize / avatarImg.width, photoSize / avatarImg.height);
+      const dw = avatarImg.width * scale;
+      const dh = avatarImg.height * scale;
+      const dx = photoX + (photoSize - dw) / 2;
+      const dy = photoY + (photoSize - dh) / 2;
+      ctx.drawImage(avatarImg, dx, dy, dw, dh);
+      drewPhoto = true;
+    } catch {
+      drewPhoto = false;
+    }
+  }
+
+  if (!drewPhoto) {
+    const initials = (donor.name || 'ND')
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || '')
+      .join('');
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 54px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(initials || 'ND', photoX + photoSize / 2, photoY + photoSize / 2 + 2);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+  ctx.restore();
+
+  // ID & Name (next to profile photo)
+  const infoX = photoX + photoSize + 28;
   ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
   ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('ID REGISTRASI PENDONOR', 56, 224);
+  ctx.fillText('ID REGISTRASI PENDONOR', infoX, 230);
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 28px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(donor.id, 56, 262);
+  ctx.font = '800 26px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(donor.id, infoX, 266);
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
   ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('NAMA LENGKAP PENDONOR', 56, 328);
+  ctx.fillText('NAMA LENGKAP PENDONOR', infoX, 320);
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 42px "Plus Jakarta Sans", sans-serif';
-  const dispName = donor.name.length > 26 ? `${donor.name.slice(0, 25)}...` : donor.name;
-  ctx.fillText(dispName, 56, 380);
+  ctx.font = '800 34px "Plus Jakarta Sans", sans-serif';
+  const dispName = donor.name.length > 22 ? `${donor.name.slice(0, 21)}...` : donor.name;
+  ctx.fillText(dispName, infoX, 364);
 
   // QR Box: try GarisKode PNG via /api/qr proxy, fall back cleanly to deterministic matrix
   const qrPayload = buildDonorQrPayload(donor);

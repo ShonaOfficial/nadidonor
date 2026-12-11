@@ -4,8 +4,28 @@ import type {
   BloodStockItem,
   BloodType,
   Donor,
+  SiteSettings,
   UtdLocation,
 } from '../types/nadidonor';
+
+export const DEFAULT_SITE_SETTINGS: SiteSettings = {
+  siteTitle: 'NadiDonor - Platform Donor Darah & Kartu Digital Responsif',
+  siteDescription:
+    'Platform jaringan donor darah sukarela, bursa kebutuhan darah darurat, dan kartu pendonor digital interaktif terverifikasi.',
+  siteKeywords:
+    'donor darah, nadidonor, pmi, stok darah, bursa darah darurat, kartu donor digital, utd pmi',
+  organizationName: 'NadiDonor Indonesia',
+  canonicalUrl: 'https://nadidonor.my.id',
+  robots: 'index, follow',
+  faviconUrl: '/favicon.svg',
+  ogImageUrl: '',
+  googleSiteVerification: '',
+  bingSiteVerification: '',
+  yandexVerification: '',
+  googleAnalyticsId: '',
+  adsensePublisherId: '',
+  adsenseEnabled: false,
+};
 
 export const STORAGE_KEYS = {
   THEME: 'nadidonor_v3_theme',

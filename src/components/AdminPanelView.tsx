@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { DEFAULT_SITE_SETTINGS } from '../constants/nadidonor';
 import type {
   AuditLogEntry,
   AuthConfig,
@@ -7,6 +8,7 @@ import type {
   BloodStockItem,
   BloodType,
   MediaAssetSummary,
+  SiteSettings,
   TabId,
   UrgencyLevel,
 } from '../types/nadidonor';
@@ -16,19 +18,23 @@ interface AdminPanelViewProps {
   authConfig: AuthConfig;
   requests: BloodRequest[];
   stockData: BloodStockItem[];
+  siteSettings: SiteSettings;
+  onSiteSettingsUpdated: (settings: SiteSettings) => void;
   onSwitchTab: (tab: TabId) => void;
   onCopyText: (text: string, title: string) => void;
   onRefreshPlatformData: () => Promise<void>;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
 }
 
-type AdminSubTab = 'users' | 'moderation' | 'integrations';
+type AdminSubTab = 'users' | 'moderation' | 'seo' | 'integrations';
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   currentUser,
   authConfig,
   requests,
   stockData,
+  siteSettings,
+  onSiteSettingsUpdated,
   onSwitchTab,
   onCopyText,
   onRefreshPlatformData,
@@ -45,6 +51,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
   const [confirmResetDemo, setConfirmResetDemo] = useState(false);
+
+  // SEO, Search Engine Verification & AdSense Editor State
+  const [siteForm, setSiteForm] = useState<SiteSettings>(siteSettings);
+  const [savingSeo, setSavingSeo] = useState(false);
+
+  useEffect(() => {
+    setSiteForm(siteSettings);
+  }, [siteSettings]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -102,7 +116,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </span>
         <h1 className="fluid-h1 font-extrabold mt-3">Khusus Administrator NadiDonor</h1>
         <p className="text-sm mt-2" style={{ color: 'var(--text-secondary)' }}>
-          Anda harus masuk menggunakan akun Administrator untuk mengelola pengguna, media Cloudflare D1, serta moderasi stok &amp; permintaan darah.
+          Anda harus masuk menggunakan akun Administrator untuk mengelola pengguna, pengaturan SEO &amp; AdSense, media, serta moderasi stok &amp; permintaan darah.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
           <button
@@ -267,6 +281,35 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   };
 
+  const handleSaveSiteSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSeo(true);
+    try {
+      const resp = await fetch('/api/admin/site-settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(siteForm),
+      });
+      const data = (await resp.json()) as { siteSettings?: SiteSettings; error?: string };
+      if (!resp.ok || !data.siteSettings) {
+        onShowToast('Gagal Menyimpan SEO', data.error || 'Periksa kembali format ID/URL yang diisi.', true);
+        return;
+      }
+      setSiteForm(data.siteSettings);
+      onSiteSettingsUpdated(data.siteSettings);
+      onShowToast(
+        'SEO & AdSense Disimpan',
+        'Judul situs, verifikasi mesin pencari, favicon, dan Google AdSense langsung diterapkan.'
+      );
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menyimpan pengaturan situs.', true);
+    } finally {
+      setSavingSeo(false);
+    }
+  };
+
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const googleCallbackHere = `${currentOrigin}/auth/callback/google`;
 
@@ -281,7 +324,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             </span>
             <h1 className="fluid-h1 font-extrabold mt-1">Pusat Kendali NadiDonor</h1>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-              Kelola pengguna Google/Email, penyimpanan Cloudflare D1 &amp; media foto, serta moderasi permintaan darah darurat.
+              Kelola pengguna, SEO &amp; Google AdSense, media foto, serta moderasi stok &amp; permintaan darah darurat.
             </p>
           </div>
           <button
@@ -308,7 +351,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </div>
           <div className="surface-inset rounded-2xl p-3.5">
             <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
-              Foto &amp; Media D1
+              Media Foto Tersimpan
             </p>
             <p className="text-xl font-extrabold mt-1 tabular-nums">{mediaAssets.length}</p>
           </div>
@@ -321,11 +364,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="surface-inset p-1 rounded-2xl grid grid-cols-3 gap-1 mt-5">
+        <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-4 gap-1 mt-5">
           {[
             { id: 'users' as const, label: 'Pengguna & Akses' },
             { id: 'moderation' as const, label: 'Stok & Moderasi' },
-            { id: 'integrations' as const, label: 'Cloudflare D1, Media & Audit' },
+            { id: 'seo' as const, label: 'SEO, AdSense & Situs' },
+            { id: 'integrations' as const, label: 'Integrasi, Media & Audit' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -409,6 +453,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       </div>
                       <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                         {u.email} · ID {u.id}
+                        {u.linkedDonorId ? ` · Kartu ${u.linkedDonorId}` : ''}
                       </p>
                     </div>
                   </div>
@@ -598,7 +643,273 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
       )}
 
-      {/* Sub-tab 3: Cloudflare D1, Google OAuth, GarisKode QR, Media Assets & Audit Log */}
+      {/* Sub-tab 3: SEO, Search Engine Verification & Google AdSense */}
+      {subTab === 'seo' && (
+        <form onSubmit={handleSaveSiteSettings} className="space-y-5">
+          <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="fluid-h2 font-extrabold">Pengaturan SEO, Meta Tag &amp; Identitas Situs</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Semua perubahan diterapkan langsung ke tag <code>&lt;head&gt;</code>, OpenGraph, Schema.org, dan favicon situs.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSiteForm(DEFAULT_SITE_SETTINGS)}
+                className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-bold"
+              >
+                Isi Nilai Bawaan
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Judul Situs (Title Tag) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={siteForm.siteTitle}
+                  onChange={(e) => setSiteForm((prev) => ({ ...prev, siteTitle: e.target.value }))}
+                  placeholder="NadiDonor — Bursa Darah Darurat & Pendonor Digital"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Nama Organisasi / Brand
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={siteForm.organizationName}
+                  onChange={(e) => setSiteForm((prev) => ({ ...prev, organizationName: e.target.value }))}
+                  placeholder="NadiDonor Indonesia"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Deskripsi Meta (Meta Description &amp; OpenGraph)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={320}
+                  value={siteForm.siteDescription}
+                  onChange={(e) => setSiteForm((prev) => ({ ...prev, siteDescription: e.target.value }))}
+                  placeholder="Platform Bursa Darah Darurat, Direktori Pendonor Terverifikasi, Kartu Donor Digital QR, dan Jadwal UTD."
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Kata Kunci SEO (Keywords)
+                </label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={siteForm.siteKeywords}
+                  onChange={(e) => setSiteForm((prev) => ({ ...prev, siteKeywords: e.target.value }))}
+                  placeholder="donor darah, bursa darah darurat, kartu donor digital, PMI"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Kebijakan Indexing Robot
+                </label>
+                <select
+                  value={siteForm.robots}
+                  onChange={(e) =>
+                    setSiteForm((prev) => ({ ...prev, robots: e.target.value as SiteSettings['robots'] }))
+                  }
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold"
+                >
+                  <option value="index, follow">index, follow (Direkomendasikan)</option>
+                  <option value="index, nofollow">index, nofollow</option>
+                  <option value="noindex, nofollow">noindex, nofollow</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  URL Kanonik (Canonical Domain)
+                </label>
+                <input
+                  type="url"
+                  value={siteForm.canonicalUrl}
+                  onChange={(e) => setSiteForm((prev) => ({ ...prev, canonicalUrl: e.target.value }))}
+                  placeholder="https://nadidonor.my.id"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  URL Favicon (/favicon.svg atau HTTPS)
+                </label>
+                <input
+                  type="text"
+                  value={siteForm.faviconUrl}
+                  onChange={(e) => setSiteForm((prev) => ({ ...prev, faviconUrl: e.target.value }))}
+                  placeholder="/favicon.svg"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  URL Gambar OpenGraph / Social Share (opsional)
+                </label>
+                <input
+                  type="text"
+                  value={siteForm.ogImageUrl}
+                  onChange={(e) => setSiteForm((prev) => ({ ...prev, ogImageUrl: e.target.value }))}
+                  placeholder="https://nadidonor.my.id/og-cover.png"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                />
+              </div>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 desk:grid-cols-2 gap-5">
+            <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-3.5">
+              <h2 className="fluid-h2 font-extrabold">Verifikasi Mesin Pencari &amp; Google Analytics</h2>
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Tempelkan kode verifikasi meta dari Search Console atau Measurement ID Google Analytics (GA4).
+              </p>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Google Search Console (google-site-verification)
+                </label>
+                <input
+                  type="text"
+                  value={siteForm.googleSiteVerification}
+                  onChange={(e) =>
+                    setSiteForm((prev) => ({ ...prev, googleSiteVerification: e.target.value }))
+                  }
+                  placeholder="Contoh: AbCdEf123456_token"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Bing Webmaster Tools (msvalidate.01)
+                </label>
+                <input
+                  type="text"
+                  value={siteForm.bingSiteVerification}
+                  onChange={(e) =>
+                    setSiteForm((prev) => ({ ...prev, bingSiteVerification: e.target.value }))
+                  }
+                  placeholder="Kode verifikasi Bing (opsional)"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Yandex Webmaster (yandex-verification)
+                </label>
+                <input
+                  type="text"
+                  value={siteForm.yandexVerification}
+                  onChange={(e) =>
+                    setSiteForm((prev) => ({ ...prev, yandexVerification: e.target.value }))
+                  }
+                  placeholder="Kode verifikasi Yandex (opsional)"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Google Analytics 4 ID (Format: G-XXXXXXXXXX)
+                </label>
+                <input
+                  type="text"
+                  value={siteForm.googleAnalyticsId}
+                  onChange={(e) =>
+                    setSiteForm((prev) => ({ ...prev, googleAnalyticsId: e.target.value.toUpperCase() }))
+                  }
+                  placeholder="G-XXXXXXXXXX"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono"
+                />
+              </div>
+            </section>
+
+            <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4 flex flex-col justify-between">
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="fluid-h2 font-extrabold">Google AdSense</h2>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${siteForm.adsenseEnabled ? 'pill-ok' : 'surface-inset'}`}>
+                    {siteForm.adsenseEnabled ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Aktifkan Auto Ads &amp; verifikasi meta <code>google-adsense-account</code> dengan Publisher ID resmi Anda.
+                </p>
+
+                <label className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-extrabold">Aktifkan Skrip Google AdSense</p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Memuat <code>adsbygoogle.js</code> dan tag verifikasi Publisher ID secara aman.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={siteForm.adsenseEnabled}
+                    onChange={(e) =>
+                      setSiteForm((prev) => ({ ...prev, adsenseEnabled: e.target.checked }))
+                    }
+                    className="w-5 h-5 accent-rose-600 rounded"
+                  />
+                </label>
+
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Publisher ID AdSense (Format: ca-pub-XXXXXXXXXXXXXXXX)
+                  </label>
+                  <input
+                    type="text"
+                    value={siteForm.adsensePublisherId}
+                    onChange={(e) =>
+                      setSiteForm((prev) => ({ ...prev, adsensePublisherId: e.target.value.trim() }))
+                    }
+                    placeholder="ca-pub-0000000000000000"
+                    className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t" style={{ borderColor: 'var(--border-control)' }}>
+                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Terakhir disimpan: {siteSettings.updatedAt ? new Date(siteSettings.updatedAt).toLocaleString('id-ID') : 'Bawaan'}
+                </span>
+                <button
+                  type="submit"
+                  disabled={savingSeo}
+                  className="btn-cta px-5 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                >
+                  {savingSeo ? 'Menyimpan...' : 'Simpan Pengaturan SEO & AdSense'}
+                </button>
+              </div>
+            </section>
+          </div>
+        </form>
+      )}
+
+      {/* Sub-tab 4: Integrations, Media Assets & Audit Log */}
       {subTab === 'integrations' && (
         <div className="space-y-5">
           <div className="grid grid-cols-1 desk:grid-cols-12 gap-5">
@@ -606,13 +917,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <h2 className="fluid-h2 font-extrabold">Konsol, URI &amp; Integrasi</h2>
               <div className="space-y-2.5 text-xs">
                 <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
-                  <span className="font-bold">Cloudflare D1 Database &amp; Media</span>
+                  <span className="font-bold">Database &amp; Penyimpanan Media</span>
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
                       d1Active ? 'pill-ok' : 'pill-warn'
                     }`}
                   >
-                    {d1Active ? 'Terhubung D1' : 'Fallback Lokal'}
+                    {d1Active ? 'Terhubung' : 'Mode Memori'}
                   </span>
                 </div>
                 <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
@@ -649,43 +960,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
               <div className="surface-inset rounded-2xl p-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-extrabold">1. Konsol Cloudflare (D1 &amp; Turnstile)</p>
-                  <a
-                    href="https://dash.cloudflare.com/?to=/:account/workers-and-pages/d1"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[11px] font-extrabold underline"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    Buka Cloudflare D1 ↗
-                  </a>
-                </div>
-                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Isi di Settings &gt; Secrets: <code>CLOUDFLARE_ACCOUNT_ID</code>, <code>CLOUDFLARE_D1_DATABASE_ID</code>, dan <code>CLOUDFLARE_API_TOKEN</code>.
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href="https://dash.cloudflare.com/profile/api-tokens"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
-                  >
-                    Buat API Token ↗
-                  </a>
-                  <a
-                    href="https://dash.cloudflare.com/?to=/:account/turnstile"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
-                  >
-                    Turnstile Widget ↗
-                  </a>
-                </div>
-              </div>
-
-              <div className="surface-inset rounded-2xl p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-extrabold">2. Google Cloud Console (OAuth URI)</p>
+                  <p className="text-[11px] font-extrabold">1. Google Cloud Console (OAuth URI)</p>
                   <a
                     href="https://console.cloud.google.com/apis/credentials"
                     target="_blank"
@@ -738,7 +1013,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
               <div className="surface-inset rounded-2xl p-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-extrabold">3. Konsol GarisKode QR API</p>
+                  <p className="text-[11px] font-extrabold">2. Konsol GarisKode QR API</p>
                   <a
                     href="https://gariskode.my.id"
                     target="_blank"
@@ -750,7 +1025,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   </a>
                 </div>
                 <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Tambahkan secret <code>GARISKODE_API_KEY</code> di Settings &gt; Secrets agar kartu digital memakai QR PNG GarisKode melalui proxy <code>/api/qr</code>.
+                  Tambahkan secret <code>GARISKODE_API_KEY</code> agar kartu digital memakai QR PNG GarisKode melalui proxy <code>/api/qr</code>.
                 </p>
               </div>
             </section>
@@ -761,7 +1036,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </h2>
               {mediaAssets.length === 0 ? (
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Belum ada foto profil atau lampiran permintaan darah yang diunggah ke penyimpanan D1.
+                  Belum ada foto profil atau lampiran permintaan darah yang diunggah.
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[390px] overflow-y-auto pr-1">

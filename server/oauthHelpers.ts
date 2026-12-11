@@ -7,11 +7,22 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_SESSIONS = 5000;
 
 export type OAuthProvider = 'google';
+export type OAuthPurpose = 'login' | 'link_register' | 'password_reset';
 
 interface PendingStateEntry {
   nonceHash: string;
   provider: OAuthProvider;
+  purpose: OAuthPurpose;
   redirectUri: string;
+  expiresAt: number;
+}
+
+export interface GoogleIntentEntry {
+  purpose: 'link_register' | 'password_reset';
+  email: string;
+  name: string;
+  avatarUrl: string;
+  userId?: string;
   expiresAt: number;
 }
 
@@ -24,13 +35,16 @@ export interface SessionEntry {
 const globalStore = globalThis as typeof globalThis & {
   __nadidonorPendingStates?: Map<string, PendingStateEntry>;
   __nadidonorSessions?: Map<string, SessionEntry>;
+  __nadidonorGoogleIntents?: Map<string, GoogleIntentEntry>;
 };
 
 const pendingStates = (globalStore.__nadidonorPendingStates ??= new Map());
 const sessions = (globalStore.__nadidonorSessions ??= new Map());
+const googleIntents = (globalStore.__nadidonorGoogleIntents ??= new Map());
 
 export const STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const SESSION_COOKIE_NAME = 'oauth_session';
+export const GOOGLE_INTENT_COOKIE_NAME = 'oauth_google_intent';
 
 export function getAppUrl(): string {
   const raw = process.env['APP_URL'];
@@ -139,7 +153,8 @@ function sha256Hex(value: string): string {
 
 export function createOAuthState(
   provider: OAuthProvider,
-  redirectUri: string
+  redirectUri: string,
+  purpose: OAuthPurpose = 'login'
 ): { state: string; nonce: string } {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
@@ -155,6 +170,7 @@ export function createOAuthState(
   pendingStates.set(state, {
     nonceHash: sha256Hex(nonce),
     provider,
+    purpose,
     redirectUri,
     expiresAt: now + STATE_TTL_MS,
   });
@@ -181,6 +197,31 @@ export function consumeOAuthState(
   ) {
     return null;
   }
+  return entry;
+}
+
+export function createGoogleIntent(
+  data: Omit<GoogleIntentEntry, 'expiresAt'>
+): string {
+  const now = Date.now();
+  for (const [key, entry] of googleIntents.entries()) {
+    if (entry.expiresAt <= now) googleIntents.delete(key);
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  googleIntents.set(token, { ...data, expiresAt: now + STATE_TTL_MS });
+  return token;
+}
+
+export function consumeGoogleIntent(
+  token: string | undefined,
+  expectedPurpose: 'link_register' | 'password_reset'
+): GoogleIntentEntry | null {
+  if (!token) return null;
+  const entry = googleIntents.get(token);
+  if (!entry) return null;
+  googleIntents.delete(token);
+  if (entry.expiresAt <= Date.now()) return null;
+  if (entry.purpose !== expectedPurpose) return null;
   return entry;
 }
 
@@ -285,10 +326,16 @@ export function sanitizeAvatarUrl(raw: unknown): string | null {
   }
 }
 
-export function renderOAuthCallbackHtml(success: boolean, errorMessage?: string): string {
-  const payload = success
-    ? { type: 'OAUTH_AUTH_SUCCESS' }
-    : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Authentication failed' };
+export function renderOAuthCallbackHtml(
+  success: boolean,
+  errorMessage?: string,
+  customPayload?: Record<string, unknown>
+): string {
+  const payload =
+    customPayload ??
+    (success
+      ? { type: 'OAUTH_AUTH_SUCCESS' }
+      : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Authentication failed' });
   const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
   const statusText = success
     ? 'Autentikasi berhasil. Jendela ini akan tertutup otomatis.'

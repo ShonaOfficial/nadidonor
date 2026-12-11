@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { TRANSFUSION_RULES } from '../constants/nadidonor';
-import type { CardSkin, Donor, ThemeMode } from '../types/nadidonor';
+import type { AuthUser, CardSkin, Donor, ThemeMode } from '../types/nadidonor';
 import {
   buildDonorQrPayload,
   calculateAge,
@@ -13,13 +13,19 @@ import {
 import { QrCodeImage } from './QrCodeImage';
 
 interface KartuViewProps {
+  currentUser: AuthUser | null;
   donors: Donor[];
   selectedDonorId: string;
   onSelectDonor: (id: string) => void;
   cardSkin: CardSkin;
   onSetCardSkin: (skin: CardSkin) => void;
   appTheme: ThemeMode;
-  onRecordDonationToday: (donorId: string, location?: string, note?: string) => void;
+  onRecordDonationToday: (
+    donorId: string,
+    location?: string,
+    note?: string,
+    donationDate?: string
+  ) => void;
   onCopyText: (text: string, title: string) => void;
   onOpenQrVerify: (donor: Donor) => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
@@ -33,6 +39,7 @@ const SKIN_OPTIONS: { id: CardSkin; label: string }[] = [
 ];
 
 export const KartuView: React.FC<KartuViewProps> = ({
+  currentUser,
   donors,
   selectedDonorId,
   onSelectDonor,
@@ -44,7 +51,9 @@ export const KartuView: React.FC<KartuViewProps> = ({
   onOpenQrVerify,
   onShowToast,
 }) => {
+  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [customDate, setCustomDate] = useState(todayStr);
   const [customLocation, setCustomLocation] = useState('UTD PMI Kabupaten Landak');
   const [customNote, setCustomNote] = useState('');
   const [showLogForm, setShowLogForm] = useState(false);
@@ -61,6 +70,21 @@ export const KartuView: React.FC<KartuViewProps> = ({
 
   if (!donor) return null;
 
+  const isOwner =
+    Boolean(currentUser) &&
+    (currentUser!.linkedDonorId === donor.id ||
+      (Boolean(donor.ownerUserId) && donor.ownerUserId === currentUser!.id));
+  const canRecordDonation = Boolean(currentUser && (currentUser.role === 'admin' || isOwner));
+
+  const avatarSrc =
+    donor.avatarUrl || (isOwner && currentUser?.avatarUrl ? currentUser.avatarUrl : '') || '';
+  const donorInitials = (donor.name || 'ND')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+
   const elig = calculateEligibility(donor.lastDonorDate);
   const age = calculateAge(donor.dob);
   const rules = TRANSFUSION_RULES[donor.bloodType] || TRANSFUSION_RULES['O+'];
@@ -70,14 +94,21 @@ export const KartuView: React.FC<KartuViewProps> = ({
   const history = donor.donations || [];
 
   const handleDownloadPNG = async () => {
-    await exportDigitalCardPNG(donor, cardSkin, appTheme);
+    await exportDigitalCardPNG({ ...donor, avatarUrl: avatarSrc }, cardSkin, appTheme);
     onShowToast('Kartu PNG Diunduh', `File Kartu-NadiDonor-${donor.id}.png siap digunakan.`);
   };
 
   const handleLogSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onRecordDonationToday(donor.id, customLocation.trim() || 'UTD PMI', customNote.trim() || 'Donor sukarela terverifikasi');
+    if (!canRecordDonation) return;
+    onRecordDonationToday(
+      donor.id,
+      customLocation.trim() || 'UTD PMI',
+      customNote.trim() || 'Donor sukarela terverifikasi',
+      customDate || todayStr
+    );
     setCustomNote('');
+    setCustomDate(todayStr);
     setShowLogForm(false);
   };
 
@@ -243,20 +274,38 @@ export const KartuView: React.FC<KartuViewProps> = ({
                   </div>
                 </div>
 
-                {/* Center Details + Deterministic SVG QR Code */}
-                <div className="flex items-end justify-between gap-3 my-auto relative z-10 pt-1">
-                  <div className="min-w-0 flex-1">
-                    <span className="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-75 block">
-                      ID Registrasi Pendonor
-                    </span>
-                    <span className="text-xs sm:text-sm font-extrabold tracking-wider tabular-nums block">
-                      {donor.id}
-                    </span>
+                {/* Center Details: Profile Photo + Name/ID + QR Code */}
+                <div className="flex items-center justify-between gap-3 my-auto relative z-10 pt-1">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden shrink-0 bg-white/15 border-2 border-white/40 flex items-center justify-center shadow-md">
+                      {avatarSrc ? (
+                        <img
+                          src={avatarSrc}
+                          alt={donor.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-base sm:text-lg font-extrabold tracking-tight">
+                          {donorInitials || 'ND'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-75 block">
+                        ID Registrasi Pendonor
+                      </span>
+                      <span className="text-xs sm:text-sm font-extrabold tracking-wider tabular-nums block">
+                        {donor.id}
+                      </span>
 
-                    <span className="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-75 block mt-1.5">
-                      Nama Lengkap
-                    </span>
-                    <h2 className="text-sm sm:text-xl font-extrabold tracking-tight truncate">{donor.name}</h2>
+                      <span className="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-75 block mt-1">
+                        Nama Lengkap
+                      </span>
+                      <h2 className="text-sm sm:text-lg font-extrabold tracking-tight truncate">
+                        {donor.name}
+                      </h2>
+                    </div>
                   </div>
 
                   <div className="bg-white p-1.5 rounded-xl shadow-md shrink-0 w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center overflow-hidden">
@@ -411,24 +460,49 @@ export const KartuView: React.FC<KartuViewProps> = ({
             </dl>
 
             <div className="pt-3 border-t flex flex-col sm:flex-row gap-2" style={{ borderColor: 'var(--border-control)' }}>
-              <button
-                type="button"
-                onClick={() => setShowLogForm((v) => !v)}
-                className="flex-1 py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile"
-              >
-                {showLogForm ? 'Tutup Form Catat' : '+ Catat Donor Hari Ini'}
-              </button>
+              {canRecordDonation ? (
+                <button
+                  type="button"
+                  onClick={() => setShowLogForm((v) => !v)}
+                  className="flex-1 py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile"
+                >
+                  {showLogForm ? 'Tutup Form Catat' : '+ Catat Donor (Manual / Hari Ini)'}
+                </button>
+              ) : (
+                <div className="flex-1 surface-inset rounded-xl px-3 py-2 text-[11px] font-semibold flex items-center" style={{ color: 'var(--text-muted)' }}>
+                  Hanya pemilik kartu atau Admin yang dapat mencatat riwayat donor.
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile"
+                className="py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile shrink-0"
               >
                 Cetak Kartu
               </button>
             </div>
 
-            {showLogForm && (
+            {isOwner && (
+              <p className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                Nama, domisili, golongan darah, dan foto kartu ini otomatis tersinkron dengan Profil Akun Anda.
+              </p>
+            )}
+
+            {canRecordDonation && showLogForm && (
               <form onSubmit={handleLogSubmit} className="surface-inset rounded-2xl p-3.5 space-y-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Tanggal Donor (Manual / Hari Ini)
+                  </label>
+                  <input
+                    type="date"
+                    value={customDate}
+                    max={todayStr}
+                    onChange={(e) => setCustomDate(e.target.value)}
+                    required
+                    className="w-full rounded-xl px-3 py-2 text-xs font-semibold tabular-nums field-control"
+                  />
+                </div>
                 <input
                   type="text"
                   value={customLocation}

@@ -13,12 +13,14 @@ import {
   QrVerifyModal,
 } from './components/Modals';
 import { RequestView } from './components/RequestView';
+import { SeoHeadManager } from './components/SeoHeadManager';
 import { ToastStack } from './components/ToastStack';
 import { UserPanelView } from './components/UserPanelView';
 import { UtdView } from './components/UtdView';
 import {
   DEFAULT_DONORS,
   DEFAULT_REQUESTS,
+  DEFAULT_SITE_SETTINGS,
   DEFAULT_STOCK_DATA,
   STORAGE_KEYS,
   UTD_LIST,
@@ -32,6 +34,7 @@ import type {
   BookingTicket,
   CardSkin,
   Donor,
+  SiteSettings,
   TabId,
   ThemeMode,
   ToastMessage,
@@ -60,6 +63,7 @@ export default function App() {
   const [requests, setRequests] = useState<BloodRequest[]>(DEFAULT_REQUESTS);
   const [bookings, setBookings] = useState<BookingTicket[]>([]);
   const [stockData, setStockData] = useState<BloodStockItem[]>(DEFAULT_STOCK_DATA);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [selectedDonorId, setSelectedDonorId] = useState<string>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SELECTED_DONOR);
     return saved || DEFAULT_DONORS[0].id;
@@ -123,6 +127,7 @@ export default function App() {
         requests?: BloodRequest[];
         bookings?: BookingTicket[];
         stockData?: BloodStockItem[];
+        siteSettings?: SiteSettings;
       };
       if (Array.isArray(data.donors) && data.donors.length > 0) {
         setDonors(data.donors);
@@ -133,6 +138,7 @@ export default function App() {
       if (Array.isArray(data.requests)) setRequests(data.requests);
       if (Array.isArray(data.bookings)) setBookings(data.bookings);
       if (Array.isArray(data.stockData) && data.stockData.length > 0) setStockData(data.stockData);
+      if (data.siteSettings) setSiteSettings(data.siteSettings);
     } catch {
       // keep fallback state
     }
@@ -154,6 +160,12 @@ export default function App() {
     void refreshAuthConfig();
     void refreshAuthStatus();
     void refreshPlatformData();
+    void fetch('/api/site-settings', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { siteSettings?: SiteSettings } | null) => {
+        if (d?.siteSettings) setSiteSettings(d.siteSettings);
+      })
+      .catch(() => {});
   }, [refreshAuthConfig, refreshAuthStatus, refreshPlatformData]);
 
   // Sync theme attribute on <html> with smooth synchronized color transition
@@ -332,24 +344,34 @@ export default function App() {
   };
 
   // Handlers: Donors
-  const handleRegisterDonor = async (payload: Omit<Donor, 'id' | 'registeredAt' | 'donations'>) => {
+  const handleRegisterDonor = async (
+    payload: Omit<Donor, 'id' | 'registeredAt' | 'donations'>,
+    manualByAdmin = false
+  ) => {
     try {
       const resp = await fetch('/api/donors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, manualByAdmin }),
       });
-      const data = (await resp.json()) as { donor?: Donor; error?: string };
+      const data = (await resp.json()) as { donor?: Donor; user?: AuthUser; error?: string };
       if (!resp.ok || !data.donor) {
         showToast('Gagal Mendaftar', data.error || 'Periksa kembali data pendonor.', true);
         return;
       }
       const newDonor = data.donor;
+      if (data.user) {
+        setCurrentUser(data.user);
+      } else {
+        await refreshAuthStatus();
+      }
       await refreshPlatformData();
-      await refreshAuthStatus();
       setSelectedDonorId(newDonor.id);
-      showToast('Kartu Digital Diterbitkan', `Selamat bergabung ${newDonor.name}! ID: ${newDonor.id}`);
+      showToast(
+        manualByAdmin ? 'Pendonor Manual Ditambahkan' : 'Kartu Digital Diterbitkan',
+        `${newDonor.name} (${newDonor.id}) siap digunakan.`
+      );
       switchTab('kartu');
     } catch {
       showToast('Koneksi Bermasalah', 'Gagal mendaftarkan pendonor.', true);
@@ -382,8 +404,9 @@ export default function App() {
         return;
       }
       await refreshPlatformData();
+      await refreshAuthStatus();
       setEditingDonor(null);
-      showToast('Profil Diperbarui', `Data pendonor ${data.donor.name} berhasil disimpan.`);
+      showToast('Profil & Kartu Diperbarui', `Data pendonor ${data.donor.name} berhasil disimpan.`);
     } catch {
       showToast('Koneksi Bermasalah', 'Gagal memperbarui pendonor.', true);
     }
@@ -415,20 +438,26 @@ export default function App() {
   const handleRecordDonationToday = async (
     donorId: string,
     location = 'UTD PMI',
-    note = 'Donor sukarela'
+    note = 'Donor sukarela',
+    donationDate?: string
   ) => {
     if (!currentUser) {
       showToast('Silakan Masuk', 'Masuk terlebih dahulu untuk mencatat donasi ke kartu digital.', true);
       openAuthModal('login');
       return;
     }
-    const todayStr = new Date().toISOString().split('T')[0];
+    const effectiveDate = donationDate || new Date().toISOString().split('T')[0];
     try {
       const resp = await fetch(`/api/donors/${encodeURIComponent(donorId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ recordDonationToday: true, location, note }),
+        body: JSON.stringify({
+          recordDonation: true,
+          donationDate: effectiveDate,
+          location,
+          note,
+        }),
       });
       const data = (await resp.json()) as { donor?: Donor; error?: string };
       if (!resp.ok || !data.donor) {
@@ -436,7 +465,7 @@ export default function App() {
         return;
       }
       await refreshPlatformData();
-      showToast('Donasi Dicatat', `Kontribusi hari ini (${formatDateID(todayStr)}) ditambahkan ke kartu Anda.`);
+      showToast('Donasi Dicatat', `Riwayat donor (${formatDateID(effectiveDate)}) ditambahkan ke kartu.`);
     } catch {
       showToast('Koneksi Bermasalah', 'Gagal mencatat donasi.', true);
     }
@@ -567,6 +596,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col selection:bg-rose-500 selection:text-white">
+      <SeoHeadManager settings={siteSettings} />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
       <HeaderNav
@@ -601,6 +631,7 @@ export default function App() {
 
         {activeTab === 'daftar' && (
           <DaftarView
+            currentUser={currentUser}
             donors={donors}
             onRegisterDonor={handleRegisterDonor}
             onSelectDonorCard={(id) => {
@@ -609,6 +640,8 @@ export default function App() {
             }}
             onOpenEditDonor={(d) => setEditingDonor(d)}
             onDeleteDonor={handleDeleteDonor}
+            onOpenAuthModal={openAuthModal}
+            onSwitchTab={switchTab}
             onShowToast={showToast}
           />
         )}
@@ -624,6 +657,7 @@ export default function App() {
 
         {activeTab === 'kartu' && (
           <KartuView
+            currentUser={currentUser}
             donors={donors}
             selectedDonorId={selectedDonorId}
             onSelectDonor={setSelectedDonorId}
@@ -662,6 +696,7 @@ export default function App() {
               setCurrentUser(updated);
               void refreshAuthConfig();
             }}
+            onRefreshPlatformData={refreshPlatformData}
             onLoggedOut={() => {
               setCurrentUser(null);
               switchTab('bursa');
@@ -681,6 +716,8 @@ export default function App() {
             authConfig={authConfig}
             requests={requests}
             stockData={stockData}
+            siteSettings={siteSettings}
+            onSiteSettingsUpdated={setSiteSettings}
             onSwitchTab={switchTab}
             onCopyText={copyText}
             onRefreshPlatformData={refreshPlatformData}

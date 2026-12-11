@@ -18,6 +18,8 @@ export interface AuthUser {
   phone?: string;
   city?: string;
   linkedDonorId?: string;
+  googleLinked?: boolean;
+  hasPassword?: boolean;
   turnstileVerified?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -82,6 +84,8 @@ export interface Donor {
   lastDonorDate: string;
   donationCount: number;
   registeredAt: string;
+  avatarUrl?: string;
+  ownerUserId?: string;
   donations?: DonationRecord[];
 }
 
@@ -154,4 +158,22 @@ export interface ToastMessage {
   title: string;
   message: string;
   isError?: boolean;
+}
+
+export interface SiteSettings {
+  siteTitle: string;
+  siteDescription: string;
+  siteKeywords: string;
+  organizationName: string;
+  canonicalUrl: string;
+  robots: 'index, follow' | 'noindex, nofollow' | 'index, nofollow';
+  faviconUrl: string;
+  ogImageUrl: string;
+  googleSiteVerification: string;
+  bingSiteVerification: string;
+  yandexVerification: string;
+  googleAnalyticsId: string;
+  adsensePublisherId: string;
+  adsenseEnabled: boolean;
+  updatedAt?: string;
 }

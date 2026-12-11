@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BLOOD_TYPES } from '../constants/nadidonor';
 import type { AuthConfig, AuthUser, BloodType, BookingTicket, Donor, TabId } from '../types/nadidonor';
 import { uploadMediaToServer } from '../utils/mediaUpload';
+import { formatDateID } from '../utils/medical';
 
 interface UserPanelViewProps {
   user: AuthUser | null;
@@ -10,6 +11,7 @@ interface UserPanelViewProps {
   bookings: BookingTicket[];
   onOpenAuthModal: (mode: 'login' | 'register') => void;
   onUserUpdated: (user: AuthUser) => void;
+  onRefreshPlatformData: () => Promise<void>;
   onLoggedOut: () => void;
   onSwitchTab: (tab: TabId) => void;
   onSelectDonorCard: (donorId: string) => void;
@@ -28,6 +30,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   bookings,
   onOpenAuthModal,
   onUserUpdated,
+  onRefreshPlatformData,
   onLoggedOut,
   onSwitchTab,
   onSelectDonorCard,
@@ -44,7 +47,33 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   const [claimPasscode, setClaimPasscode] = useState('');
   const [claimingAdmin, setClaimingAdmin] = useState(false);
 
+  // Admin: Record donation for any user inside User Panel
+  const todayStr = new Date().toISOString().split('T')[0];
+  const [adminUsers, setAdminUsers] = useState<AuthUser[]>([]);
+  const [targetUserId, setTargetUserId] = useState('');
+  const [adminDonationDate, setAdminDonationDate] = useState(todayStr);
+  const [adminDonationLocation, setAdminDonationLocation] = useState('UTD PMI');
+  const [adminDonationNote, setAdminDonationNote] = useState('Dicatat Admin melalui Panel Pengguna');
+  const [recordingForUser, setRecordingForUser] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadAdminUsers = useCallback(async () => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      const resp = await fetch('/api/admin/overview', { credentials: 'include' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { users?: AuthUser[] };
+      if (Array.isArray(data.users)) {
+        setAdminUsers(data.users);
+        setTargetUserId((prev) =>
+          prev && data.users!.some((u) => u.id === prev) ? prev : data.users![0]?.id || ''
+        );
+      }
+    } catch {
+      // silent
+    }
+  }, [user]);
 
   useEffect(() => {
     if (user) {
@@ -53,8 +82,11 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
       setPhone(user.phone || '');
       setCity(user.city || 'Kab. Landak');
       setBloodType(user.bloodType || 'O+');
+      if (user.role === 'admin') {
+        void loadAdminUsers();
+      }
     }
-  }, [user]);
+  }, [user, loadAdminUsers]);
 
   if (!user) {
     return (
@@ -74,7 +106,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
         </div>
         <h1 className="fluid-h1 font-extrabold">Panel Pengguna NadiDonor</h1>
         <p className="text-sm mt-2 max-w-md mx-auto" style={{ color: 'var(--text-secondary)' }}>
-          Masuk atau daftar menggunakan Google atau Email untuk mengelola nama, foto profil (tersimpan di Cloudflare D1), kartu donor tertaut, serta akses akun.
+          Masuk atau daftar untuk mengelola biodata, foto profil, dan Kartu Donor Digital Anda yang saling terhubung secara otomatis.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3 mt-6">
           <button
@@ -96,7 +128,8 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
     );
   }
 
-  const linkedDonor = donors.find((d) => d.id === user.linkedDonorId) || null;
+  const linkedDonor =
+    donors.find((d) => d.id === user.linkedDonorId || d.ownerUserId === user.id) || null;
   const initials = (name || user.name || 'ND')
     .split(' ')
     .filter(Boolean)
@@ -113,9 +146,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
       setAvatarUrl(uploaded.url);
       onShowToast(
         'Foto Terunggah',
-        uploaded.storage === 'cloudflare-d1'
-          ? 'Foto tersimpan ke Cloudflare D1. Klik Simpan Perubahan Profil.'
-          : 'Foto terunggah. Klik Simpan Perubahan Profil untuk menerapkan.'
+        'Foto berhasil diunggah. Klik Simpan Perubahan Profil untuk memperbarui akun & Kartu Digital.'
       );
     } catch (err) {
       onShowToast('Gagal Mengunggah Foto', err instanceof Error ? err.message : 'Coba gambar lain.', true);
@@ -151,7 +182,11 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
         return;
       }
       onUserUpdated(data.user);
-      onShowToast('Profil Diperbarui', 'Nama tampilan dan foto profil Anda telah disimpan.');
+      await onRefreshPlatformData();
+      onShowToast(
+        'Profil & Kartu Diperbarui',
+        'Perubahan biodata dan foto profil telah tersinkron dengan Kartu Donor Digital Anda.'
+      );
     } catch {
       onShowToast('Koneksi Bermasalah', 'Tidak dapat terhubung ke server.', true);
     } finally {
@@ -188,6 +223,49 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
     }
   };
 
+  const handleAdminRecordDonationForUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetUserId) {
+      onShowToast('Pilih Pengguna', 'Pilih akun pengguna terlebih dahulu.', true);
+      return;
+    }
+    if (!adminDonationDate) {
+      onShowToast('Tanggal Wajib Diisi', 'Pilih atau ketik tanggal donor.', true);
+      return;
+    }
+    setRecordingForUser(true);
+    try {
+      const resp = await fetch(`/api/admin/users/${encodeURIComponent(targetUserId)}/record-donation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          donationDate: adminDonationDate,
+          location: adminDonationLocation.trim() || 'UTD PMI',
+          note: adminDonationNote.trim() || 'Dicatat Admin melalui Panel Pengguna',
+        }),
+      });
+      const data = (await resp.json()) as { donor?: Donor; user?: AuthUser; error?: string };
+      if (!resp.ok || !data.donor) {
+        onShowToast('Gagal Mencatat Donor', data.error || 'Operasi ditolak.', true);
+        return;
+      }
+      if (data.user && data.user.id === user.id) {
+        onUserUpdated(data.user);
+      }
+      await onRefreshPlatformData();
+      await loadAdminUsers();
+      onShowToast(
+        'Donor Pengguna Dicatat',
+        `Donor pada ${formatDateID(adminDonationDate)} berhasil ditambahkan ke kartu ${data.donor.name} (${data.donor.id}).`
+      );
+    } catch {
+      onShowToast('Koneksi Bermasalah', 'Gagal menghubungi server untuk mencatat donor.', true);
+    } finally {
+      setRecordingForUser(false);
+    }
+  };
+
   const handleLogout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
@@ -197,6 +275,8 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
     onLoggedOut();
     onShowToast('Keluar Akun', 'Sesi Anda telah ditutup dengan aman.');
   };
+
+  const selectedTargetUser = adminUsers.find((u) => u.id === targetUserId) || null;
 
   return (
     <div className="grid grid-cols-1 desk:grid-cols-12 gap-5">
@@ -235,6 +315,11 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
                 <span className="surface-inset px-2 py-0.5 rounded-full text-[10px] font-bold">
                   {PROVIDER_LABELS[user.provider]}
                 </span>
+                {user.googleLinked && (
+                  <span className="surface-inset px-2 py-0.5 rounded-full text-[10px] font-bold">
+                    Google Tertaut
+                  </span>
+                )}
               </div>
               <h1 className="text-lg font-extrabold truncate">{user.name}</h1>
               <p className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
@@ -308,7 +393,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
             <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
               {!authConfig.hasAdmin && !authConfig.adminPasscodeEnvConfigured
                 ? 'Belum ada Administrator terdaftar. Buat kata sandi Admin pertama (min. 6 karakter) untuk mengaktifkan Admin Panel.'
-                : 'Masukkan ADMIN_PASSCODE untuk meningkatkan akun ini menjadi Administrator.'}
+                : 'Masukkan sandi administrator untuk meningkatkan akun ini menjadi Administrator.'}
             </p>
             <form onSubmit={handleClaimAdmin} className="mt-3 flex gap-2">
               <input
@@ -332,19 +417,14 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
         )}
       </aside>
 
-      {/* Right Column: Profile Name & Photo Editor (Cloudflare D1 Media) */}
-      <div className="desk:col-span-7">
+      {/* Right Column: Unified Profile & Digital Card Editor + Admin Donation Recorder */}
+      <div className="desk:col-span-7 space-y-5">
         <div className="surface-card rounded-3xl p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div>
-              <h2 className="fluid-h1 font-extrabold">Edit Nama &amp; Foto Profil</h2>
-              <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                Foto yang diunggah disimpan ke penyimpanan media {authConfig.d1Configured ? 'Cloudflare D1' : 'Server Lokal'}.
-              </p>
-            </div>
-            <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${authConfig.d1Configured ? 'pill-ok' : 'pill-warn'}`}>
-              {authConfig.d1Configured ? 'Cloudflare D1 Aktif' : 'Mode Pratinjau Lokal'}
-            </span>
+          <div className="mb-4">
+            <h2 className="fluid-h1 font-extrabold">Edit Profil &amp; Kartu Digital Terpadu</h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+              Perubahan nama, golongan darah, domisili, WhatsApp, dan foto profil otomatis memperbarui Kartu Donor Digital Anda.
+            </p>
           </div>
 
           <form onSubmit={handleSaveProfile} className="space-y-4">
@@ -371,9 +451,9 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
                     )}
                   </div>
                   <div>
-                    <p className="text-xs font-extrabold">Foto Profil</p>
+                    <p className="text-xs font-extrabold">Foto Profil &amp; Kartu Digital</p>
                     <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      PNG, JPEG, atau WEBP (dioptimalkan otomatis &amp; disimpan ke D1)
+                      PNG, JPEG, atau WEBP · tampil otomatis di Kartu Pendonor Digital
                     </p>
                   </div>
                 </div>
@@ -423,7 +503,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="sm:col-span-2">
                 <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Nama Tampilan *
+                  Nama Lengkap (Tampil di Profil &amp; Kartu) *
                 </label>
                 <input
                   type="text"
@@ -456,7 +536,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
 
               <div>
                 <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Kota / Kabupaten
+                  Kota / Kabupaten Domisili
                 </label>
                 <input
                   type="text"
@@ -495,6 +575,103 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
             </div>
           </form>
         </div>
+
+        {/* Admin Tool inside User Panel: Record Donation for Any User */}
+        {user.role === 'admin' && (
+          <div className="surface-card rounded-3xl p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <span className="pill-crit px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase">
+                  Khusus Admin
+                </span>
+                <h2 className="fluid-h2 font-extrabold mt-1">Catat Donor Pengguna di Panel Ini</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Pilih akun pengguna dan tanggal donor (manual) untuk langsung mencatat riwayat donasi ke kartu digital pengguna tersebut.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleAdminRecordDonationForUser} className="space-y-3">
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Akun Pengguna *
+                </label>
+                <select
+                  value={targetUserId}
+                  onChange={(e) => setTargetUserId(e.target.value)}
+                  required
+                  className="field-control w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-semibold"
+                >
+                  {adminUsers.length === 0 ? (
+                    <option value="">Memuat daftar akun...</option>
+                  ) : (
+                    adminUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.email}) {u.linkedDonorId ? `· Kartu ${u.linkedDonorId}` : '· Buat kartu otomatis'}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {selectedTargetUser && !selectedTargetUser.linkedDonorId && (
+                  <p className="text-[11px] font-semibold mt-1" style={{ color: 'var(--text-muted)' }}>
+                    Akun ini belum memiliki kartu donor; sistem akan menerbitkan kartu otomatis saat donor dicatat.
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Tanggal Donor *
+                  </label>
+                  <input
+                    type="date"
+                    max={todayStr}
+                    required
+                    value={adminDonationDate}
+                    onChange={(e) => setAdminDonationDate(e.target.value)}
+                    className="field-control w-full rounded-xl px-3 py-2 text-xs sm:text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Lokasi UTD / RS
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={adminDonationLocation}
+                    onChange={(e) => setAdminDonationLocation(e.target.value)}
+                    placeholder="UTD PMI"
+                    className="field-control w-full rounded-xl px-3 py-2 text-xs sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Catatan
+                  </label>
+                  <input
+                    type="text"
+                    value={adminDonationNote}
+                    onChange={(e) => setAdminDonationNote(e.target.value)}
+                    placeholder="Donor sukarela"
+                    className="field-control w-full rounded-xl px-3 py-2 text-xs sm:text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  disabled={recordingForUser || adminUsers.length === 0}
+                  className="btn-cta px-5 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                >
+                  {recordingForUser ? 'Mencatat...' : 'Catat Riwayat Donor Pengguna'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     </div>
   );

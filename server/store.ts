@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   DEFAULT_DONORS,
   DEFAULT_REQUESTS,
+  DEFAULT_SITE_SETTINGS,
   DEFAULT_STOCK_DATA,
 } from '../src/constants/nadidonor.ts';
 import type {
@@ -11,6 +12,7 @@ import type {
   BloodType,
   BookingTicket,
   Donor,
+  SiteSettings,
 } from '../src/types/nadidonor.ts';
 import { ensureD1Schema, enqueueD1Task, isD1Configured, queryD1 } from './d1Client.ts';
 
@@ -32,6 +34,7 @@ export interface ServerUser {
   phone?: string;
   city?: string;
   linkedDonorId?: string;
+  googleLinked?: boolean;
   turnstileVerified?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -50,6 +53,8 @@ export interface PublicUser {
   phone?: string;
   city?: string;
   linkedDonorId?: string;
+  googleLinked?: boolean;
+  hasPassword?: boolean;
   turnstileVerified?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -94,6 +99,7 @@ export interface NadiDonorStore {
   requests: BloodRequest[];
   bookings: BookingTicket[];
   stockData: BloodStockItem[];
+  siteSettings: SiteSettings;
   auditLogs: AuditLogEntry[];
 }
 
@@ -109,6 +115,7 @@ function createInitialStore(): NadiDonorStore {
     requests: structuredClone(DEFAULT_REQUESTS),
     bookings: [],
     stockData: structuredClone(DEFAULT_STOCK_DATA),
+    siteSettings: structuredClone(DEFAULT_SITE_SETTINGS),
     auditLogs: [],
   };
 }
@@ -170,6 +177,10 @@ export function loadStore(): NadiDonorStore {
         requests: Array.isArray(parsed.requests) ? parsed.requests : initial.requests,
         bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
         stockData: Array.isArray(parsed.stockData) && parsed.stockData.length > 0 ? parsed.stockData : initial.stockData,
+        siteSettings:
+          parsed.siteSettings && typeof parsed.siteSettings === 'object'
+            ? { ...initial.siteSettings, ...parsed.siteSettings }
+            : initial.siteSettings,
         auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       };
       return globalRef.__nadidonorStore;
@@ -194,6 +205,7 @@ async function persistFullStoreToD1(store: NadiDonorStore): Promise<void> {
     ['requests', store.requests],
     ['bookings', store.bookings],
     ['stockData', store.stockData],
+    ['siteSettings', store.siteSettings],
     ['adminPasscodeHash', store.adminPasscodeHash],
   ];
 
@@ -329,6 +341,8 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
           local.bookings = parsed;
         } else if (row.collection_key === 'stockData' && Array.isArray(parsed) && parsed.length > 0) {
           local.stockData = parsed;
+        } else if (row.collection_key === 'siteSettings' && parsed && typeof parsed === 'object') {
+          local.siteSettings = { ...DEFAULT_SITE_SETTINGS, ...parsed };
         } else if (row.collection_key === 'adminPasscodeHash') {
           local.adminPasscodeHash = typeof parsed === 'string' ? parsed : null;
         }
@@ -378,8 +392,12 @@ export function saveStore(store: NadiDonorStore): void {
 }
 
 export function toPublicUser(user: ServerUser): PublicUser {
-  const { passwordHash: _omitted, ...safe } = user;
-  return safe;
+  const { passwordHash, ...safe } = user;
+  return {
+    ...safe,
+    googleLinked: Boolean(user.googleLinked || user.provider === 'google'),
+    hasPassword: Boolean(passwordHash),
+  };
 }
 
 export function appendAuditLog(

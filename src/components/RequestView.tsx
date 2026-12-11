@@ -56,12 +56,7 @@ export const RequestView: React.FC<RequestViewProps> = ({
     try {
       const res = await uploadMediaToServer({ file, purpose: 'request_doc', maxDim: 1024 });
       setAttachmentUrl(res.url);
-      onShowToast(
-        'Lampiran Tersimpan',
-        res.storage === 'cloudflare-d1'
-          ? 'Foto lampiran berhasil disimpan di Cloudflare D1.'
-          : 'Foto lampiran berhasil diunggah.'
-      );
+      onShowToast('Lampiran Tersimpan', 'Foto lampiran berhasil disimpan.');
     } catch (err) {
       onShowToast('Gagal Mengunggah', err instanceof Error ? err.message : 'Coba file gambar lain.', true);
     } finally {
@@ -406,7 +401,7 @@ export const RequestView: React.FC<RequestViewProps> = ({
                   Lampiran Foto Surat Permintaan / Resep RS (Opsional)
                 </p>
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Disimpan di Cloudflare D1 agar pendonor dapat memverifikasi dokumen dengan cepat.
+                  Membantu pendonor memverifikasi surat kebutuhan darah dengan cepat.
                 </p>
               </div>
             </div>

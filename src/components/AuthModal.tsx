@@ -30,6 +30,9 @@ interface AuthModalProps {
   onShowToast: (title: string, message: string, isError?: boolean) => void;
 }
 
+type AuthModalMode = 'login' | 'register' | 'reset';
+type OAuthFlowPurpose = 'login' | 'link_register' | 'password_reset';
+
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   initialMode = 'login',
@@ -38,10 +41,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onAuthenticated,
   onShowToast,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [mode, setMode] = useState<AuthModalMode>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [bloodType, setBloodType] = useState<BloodType>('O+');
   const [city, setCity] = useState('Kab. Landak');
   const [phone, setPhone] = useState('');
@@ -50,16 +54,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const [linkedGoogleEmail, setLinkedGoogleEmail] = useState('');
+  const [resetGoogleEmail, setResetGoogleEmail] = useState('');
+
   const turnstileRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | undefined>(undefined);
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const activePurposeRef = useRef<OAuthFlowPurpose>('login');
 
   useEffect(() => {
     if (open) {
       setMode(initialMode);
       setErrorMsg('');
       setTurnstileToken('');
+      setPassword('');
+      setConfirmPassword('');
     }
   }, [open, initialMode]);
 
@@ -69,7 +79,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     };
   }, []);
 
-  // Load Cloudflare Turnstile only when VITE_CLOUDFLARE_TURNSTILE_SITE_KEY is configured
+  // Load security verification widget only when configured
   useEffect(() => {
     if (!open || !authConfig.turnstileSiteKey || !turnstileRef.current) return;
 
@@ -142,24 +152,45 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return false;
     };
 
+    const stopPolling = () => {
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+
     const handleMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       if (popupRef.current && event.source !== popupRef.current) return;
-      const payload = event.data as { type?: string; error?: string } | undefined;
+      const payload = event.data as
+        | { type?: string; error?: string; email?: string; name?: string }
+        | undefined;
       if (!payload || typeof payload.type !== 'string') return;
 
       if (payload.type === 'OAUTH_AUTH_SUCCESS') {
-        if (pollTimerRef.current) {
-          clearInterval(pollTimerRef.current);
-          pollTimerRef.current = null;
-        }
+        stopPolling();
         setGoogleLoading(false);
         void verifySession();
-      } else if (payload.type === 'OAUTH_AUTH_ERROR') {
-        if (pollTimerRef.current) {
-          clearInterval(pollTimerRef.current);
-          pollTimerRef.current = null;
+      } else if (payload.type === 'GOOGLE_LINK_READY') {
+        stopPolling();
+        setGoogleLoading(false);
+        const verifiedEmail = payload.email || '';
+        setLinkedGoogleEmail(verifiedEmail);
+        setEmail(verifiedEmail);
+        if (payload.name && !name.trim()) {
+          setName(payload.name);
         }
+        setErrorMsg('');
+        onShowToast('Google Tertaut', `Akun Google ${verifiedEmail} terverifikasi.`);
+      } else if (payload.type === 'GOOGLE_RESET_READY') {
+        stopPolling();
+        setGoogleLoading(false);
+        const verifiedEmail = payload.email || '';
+        setResetGoogleEmail(verifiedEmail);
+        setErrorMsg('');
+        onShowToast('Email Terverifikasi', `Silakan masukkan kata sandi baru untuk ${verifiedEmail}.`);
+      } else if (payload.type === 'OAUTH_AUTH_ERROR') {
+        stopPolling();
         setGoogleLoading(false);
         setErrorMsg(payload.error || 'Autentikasi Google dibatalkan atau gagal.');
       }
@@ -167,29 +198,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [open, onAuthenticated, onClose]);
+  }, [open, onAuthenticated, onClose, onShowToast, name]);
 
   if (!open) return null;
 
-  const startGoogleOAuth = async () => {
+  const startGoogleOAuth = async (purpose: OAuthFlowPurpose = 'login') => {
     setErrorMsg('');
     setGoogleLoading(true);
+    activePurposeRef.current = purpose;
 
     try {
-      const resp = await fetch('/api/auth/google/url', { credentials: 'include' });
+      const resp = await fetch(`/api/auth/google/url?purpose=${encodeURIComponent(purpose)}`, {
+        credentials: 'include',
+      });
       const contentType = resp.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
         setGoogleLoading(false);
-        setErrorMsg(
-          'Endpoint autentikasi backend belum aktif di domain ini. Pastikan Worker backend (wrangler.jsonc & worker.ts) sudah terdeploy.'
-        );
+        setErrorMsg('Layanan autentikasi belum tersedia pada domain ini.');
         return;
       }
 
       const data = (await resp.json()) as { url?: string; error?: string };
       if (!resp.ok || !data.url) {
         setGoogleLoading(false);
-        setErrorMsg(data.error || 'Google OAuth belum dikonfigurasi di Settings > Secrets / Environment Variables.');
+        setErrorMsg(data.error || 'Login Google belum tersedia saat ini.');
         return;
       }
 
@@ -214,24 +246,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             pollTimerRef.current = null;
           }
           setGoogleLoading(false);
-          try {
-            const statusResp = await fetch('/api/auth/status', { credentials: 'include' });
-            const statusData = (await statusResp.json()) as {
-              authenticated?: boolean;
-              user?: AuthUser | null;
-            };
-            if (statusData.authenticated && statusData.user) {
-              onAuthenticated(statusData.user, `Berhasil masuk sebagai ${statusData.user.name}`);
-              onClose();
+          if (activePurposeRef.current === 'login') {
+            try {
+              const statusResp = await fetch('/api/auth/status', { credentials: 'include' });
+              const statusData = (await statusResp.json()) as {
+                authenticated?: boolean;
+                user?: AuthUser | null;
+              };
+              if (statusData.authenticated && statusData.user) {
+                onAuthenticated(statusData.user, `Berhasil masuk sebagai ${statusData.user.name}`);
+                onClose();
+              }
+            } catch {
+              // ignore
             }
-          } catch {
-            // ignore
           }
         }
       }, 500);
     } catch {
       setGoogleLoading(false);
-      setErrorMsg('Gagal menghubungi server autentikasi Google.');
+      setErrorMsg('Gagal menghubungi layanan login Google.');
     }
   };
 
@@ -239,8 +273,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
+    if (mode === 'register' && !linkedGoogleEmail) {
+      setErrorMsg('Silakan tautkan akun Google terlebih dahulu sebelum mendaftar dengan kata sandi.');
+      return;
+    }
+
     if (authConfig.turnstileEnforced && !turnstileToken) {
-      setErrorMsg('Selesaikan verifikasi Cloudflare Turnstile terlebih dahulu.');
+      setErrorMsg('Selesaikan verifikasi keamanan terlebih dahulu.');
       return;
     }
 
@@ -249,7 +288,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const endpoint = mode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const bodyPayload =
         mode === 'register'
-          ? { name, email, password, bloodType, city, phone, turnstileToken }
+          ? {
+              name,
+              email: linkedGoogleEmail,
+              password,
+              bloodType,
+              city,
+              phone,
+              turnstileToken,
+            }
           : { email, password, turnstileToken };
 
       const resp = await fetch(endpoint, {
@@ -269,9 +316,64 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
+      if (mode === 'register') {
+        setLinkedGoogleEmail('');
+      }
       onShowToast(
         mode === 'register' ? 'Akun Terdaftar' : 'Berhasil Masuk',
         `Halo ${data.user.name}, akun Anda kini aktif.`
+      );
+      onAuthenticated(data.user);
+      onClose();
+    } catch {
+      setErrorMsg('Tidak dapat terhubung ke server NadiDonor.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmitResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    if (!resetGoogleEmail) {
+      setErrorMsg('Silakan masuk & verifikasi email Google Anda terlebih dahulu.');
+      return;
+    }
+    if (password.length < 6) {
+      setErrorMsg('Kata sandi baru minimal 6 karakter.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Konfirmasi kata sandi baru tidak cocok.');
+      return;
+    }
+    if (authConfig.turnstileEnforced && !turnstileToken) {
+      setErrorMsg('Selesaikan verifikasi keamanan terlebih dahulu.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const resp = await fetch('/api/auth/reset-password-google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ newPassword: password, turnstileToken }),
+      });
+
+      const data = (await resp.json()) as { user?: AuthUser; error?: string };
+      if (!resp.ok || !data.user) {
+        setErrorMsg(data.error || 'Gagal memperbarui kata sandi.');
+        return;
+      }
+
+      setResetGoogleEmail('');
+      setPassword('');
+      setConfirmPassword('');
+      onShowToast(
+        'Kata Sandi Diperbarui',
+        `Sandi akun ${data.user.email} berhasil diubah dan Anda telah masuk.`
       );
       onAuthenticated(data.user);
       onClose();
@@ -289,10 +391,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <p className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
-              Akun NadiDonor · Google &amp; Cloudflare D1
+              Akun NadiDonor Terpadu
             </p>
             <h3 className="text-lg font-extrabold mt-0.5">
-              {mode === 'login' ? 'Masuk ke Akun Anda' : 'Daftar Akun Pendonor Baru'}
+              {mode === 'login'
+                ? 'Masuk ke Akun Anda'
+                : mode === 'register'
+                  ? 'Daftar Akun Pendonor Baru'
+                  : 'Reset Kata Sandi via Google'}
             </h3>
           </div>
           <button
@@ -314,7 +420,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             }}
             className="py-2 rounded-xl text-xs font-extrabold transition"
             style={
-              mode === 'login'
+              mode === 'login' || mode === 'reset'
                 ? { background: 'var(--surface-strong)', color: 'var(--accent)', boxShadow: 'var(--shadow-outset)' }
                 : { background: 'transparent', color: 'var(--text-secondary)' }
             }
@@ -338,153 +444,318 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        {/* Google OAuth Button */}
-        <button
-          type="button"
-          onClick={() => void startGoogleOAuth()}
-          disabled={googleLoading}
-          className="btn-tactile w-full rounded-2xl px-4 py-2.5 text-xs font-extrabold flex items-center justify-center gap-2.5 mb-3 disabled:opacity-60"
-        >
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-            <path
-              fill="#EA4335"
-              d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"
-            />
-          </svg>
-          <span>
-            {googleLoading
-              ? 'Menghubungkan Google...'
-              : mode === 'register'
-                ? 'Daftar dengan Akun Google'
-                : 'Masuk dengan Akun Google'}
-          </span>
-        </button>
-
-        <div className="flex items-center gap-3 my-3">
-          <div className="h-px flex-1" style={{ background: 'var(--border-control)' }} />
-          <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            atau Email &amp; Kata Sandi
-          </span>
-          <div className="h-px flex-1" style={{ background: 'var(--border-control)' }} />
-        </div>
-
         {errorMsg && (
           <div className="pill-crit rounded-2xl px-3.5 py-2.5 text-xs font-bold mb-3.5">{errorMsg}</div>
         )}
 
-        <form onSubmit={handleSubmitEmailForm} className="space-y-3">
-          {mode === 'register' && (
-            <div>
-              <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Nama Lengkap *
-              </label>
-              <input
-                type="text"
-                required
-                minLength={2}
-                maxLength={80}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Mis. Dr. Nadira Pratama"
-                className="field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
-              />
+        {mode === 'reset' ? (
+          <div className="space-y-3.5">
+            <div className="surface-inset rounded-2xl p-3.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              Masuk ke akun Google yang terdaftar di NadiDonor untuk verifikasi otomatis, lalu langsung masukkan kata sandi baru Anda.
             </div>
-          )}
 
-          <div>
-            <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Email *
-            </label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="nama@email.com"
-              className="field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
-            />
-          </div>
+            {!resetGoogleEmail ? (
+              <button
+                type="button"
+                onClick={() => void startGoogleOAuth('password_reset')}
+                disabled={googleLoading}
+                className="btn-cta w-full rounded-2xl px-4 py-3 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2.5 disabled:opacity-60"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                  <path
+                    fill="#ffffff"
+                    d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"
+                  />
+                </svg>
+                <span>
+                  {googleLoading ? 'Memverifikasi Google...' : 'Verifikasi Email dengan Akun Google'}
+                </span>
+              </button>
+            ) : (
+              <form onSubmit={handleSubmitResetPassword} className="space-y-3">
+                <div className="pill-ok rounded-2xl px-3.5 py-2.5 text-xs font-extrabold flex items-center justify-between gap-2">
+                  <span className="truncate">Google Terverifikasi: {resetGoogleEmail}</span>
+                  <button
+                    type="button"
+                    onClick={() => setResetGoogleEmail('')}
+                    className="underline text-[11px] shrink-0"
+                  >
+                    Ganti
+                  </button>
+                </div>
 
-          <div>
-            <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Kata Sandi *
-            </label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              maxLength={128}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimal 6 karakter"
-              className="field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
-            />
-          </div>
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Kata Sandi Baru *
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    maxLength={128}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimal 6 karakter"
+                    className="field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
+                  />
+                </div>
 
-          {mode === 'register' && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div>
-                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Gol. Darah
-                </label>
-                <select
-                  value={bloodType}
-                  onChange={(e) => setBloodType(e.target.value as BloodType)}
-                  className="field-control w-full rounded-xl px-3 py-2 text-sm font-bold"
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Ulangi Kata Sandi Baru *
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    maxLength={128}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Ketik ulang kata sandi baru"
+                    className="field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
+                  />
+                </div>
+
+                {authConfig.turnstileSiteKey && (
+                  <div className="surface-inset rounded-2xl p-3">
+                    <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="btn-cta w-full rounded-2xl font-extrabold text-sm py-3 disabled:opacity-60"
                 >
-                  {BLOOD_TYPES.map((bt) => (
-                    <option key={bt} value={bt}>
-                      {bt}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  {submitting ? 'Menyimpan...' : 'Simpan Kata Sandi Baru & Masuk'}
+                </button>
+              </form>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setErrorMsg('');
+              }}
+              className="btn-tactile w-full rounded-2xl text-xs font-extrabold py-2.5"
+            >
+              ← Kembali ke Halaman Masuk
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Quick Google Login */}
+            <button
+              type="button"
+              onClick={() => void startGoogleOAuth('login')}
+              disabled={googleLoading}
+              className="btn-tactile w-full rounded-2xl px-4 py-2.5 text-xs font-extrabold flex items-center justify-center gap-2.5 mb-3 disabled:opacity-60"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                <path
+                  fill="#EA4335"
+                  d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"
+                />
+              </svg>
+              <span>
+                {googleLoading
+                  ? 'Menghubungkan Google...'
+                  : mode === 'register'
+                    ? 'Masuk / Daftar Instan dengan Google'
+                    : 'Masuk dengan Akun Google'}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-3 my-3">
+              <div className="h-px flex-1" style={{ background: 'var(--border-control)' }} />
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                {mode === 'register' ? 'atau Daftar dengan Kata Sandi' : 'atau Email & Kata Sandi'}
+              </span>
+              <div className="h-px flex-1" style={{ background: 'var(--border-control)' }} />
+            </div>
+
+            <form onSubmit={handleSubmitEmailForm} className="space-y-3">
+              {mode === 'register' && (
+                <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold">
+                      Langkah 1: Tautkan Akun Google (Wajib)
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        linkedGoogleEmail ? 'pill-ok' : 'pill-warn'
+                      }`}
+                    >
+                      {linkedGoogleEmail ? 'Tertaut' : 'Belum Tertaut'}
+                    </span>
+                  </div>
+
+                  {linkedGoogleEmail ? (
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold truncate" style={{ color: 'var(--text-secondary)' }}>
+                        {linkedGoogleEmail}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void startGoogleOAuth('link_register')}
+                        disabled={googleLoading}
+                        className="text-[11px] font-extrabold underline shrink-0"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        Ganti Akun
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void startGoogleOAuth('link_register')}
+                      disabled={googleLoading}
+                      className="btn-tactile w-full py-2 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                    >
+                      {googleLoading ? 'Membuka Google...' : 'Tautkan & Verifikasi Google'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {mode === 'register' && (
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Nama Lengkap *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Mis. Dr. Nadira Pratama"
+                    className="field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Kota
+                  Email *
                 </label>
                 <input
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="Kab. Landak"
-                  className="field-control w-full rounded-xl px-3 py-2 text-sm font-semibold"
+                  type="email"
+                  required
+                  readOnly={mode === 'register'}
+                  value={mode === 'register' ? linkedGoogleEmail : email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={
+                    mode === 'register'
+                      ? 'Terisi otomatis setelah menautkan Google'
+                      : 'nama@email.com'
+                  }
+                  className={`field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold ${
+                    mode === 'register' ? 'opacity-80 cursor-not-allowed' : ''
+                  }`}
                 />
               </div>
+
               <div>
-                <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  WhatsApp
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
+                    Kata Sandi *
+                  </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('reset');
+                        setErrorMsg('');
+                        setPassword('');
+                        setConfirmPassword('');
+                      }}
+                      className="text-[11px] font-extrabold underline"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      Lupa kata sandi?
+                    </button>
+                  )}
+                </div>
                 <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="0812..."
-                  className="field-control w-full rounded-xl px-3 py-2 text-sm font-semibold"
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  className="field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
                 />
               </div>
-            </div>
-          )}
 
-          {/* Render real Cloudflare Turnstile widget only when Site Key is configured */}
-          {authConfig.turnstileSiteKey && (
-            <div className="surface-inset rounded-2xl p-3">
-              <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
-            </div>
-          )}
+              {mode === 'register' && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Gol. Darah
+                    </label>
+                    <select
+                      value={bloodType}
+                      onChange={(e) => setBloodType(e.target.value as BloodType)}
+                      className="field-control w-full rounded-xl px-3 py-2 text-sm font-bold"
+                    >
+                      {BLOOD_TYPES.map((bt) => (
+                        <option key={bt} value={bt}>
+                          {bt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Kota
+                    </label>
+                    <input
+                      type="text"
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="Kab. Landak"
+                      className="field-control w-full rounded-xl px-3 py-2 text-sm font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      WhatsApp
+                    </label>
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="0812..."
+                      className="field-control w-full rounded-xl px-3 py-2 text-sm font-semibold"
+                    />
+                  </div>
+                </div>
+              )}
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="btn-cta w-full rounded-2xl font-extrabold text-sm py-3 disabled:opacity-60"
-          >
-            {submitting
-              ? 'Memproses...'
-              : mode === 'register'
-                ? 'Daftar & Masuk Sekarang'
-                : 'Masuk ke Akun'}
-          </button>
-        </form>
+              {authConfig.turnstileSiteKey && (
+                <div className="surface-inset rounded-2xl p-3">
+                  <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || (mode === 'register' && !linkedGoogleEmail)}
+                className="btn-cta w-full rounded-2xl font-extrabold text-sm py-3 disabled:opacity-60"
+              >
+                {submitting
+                  ? 'Memproses...'
+                  : mode === 'register'
+                    ? 'Daftar & Masuk Sekarang'
+                    : 'Masuk ke Akun'}
+              </button>
+            </form>
+          </>
+        )}
       </div>
     </div>
   );
