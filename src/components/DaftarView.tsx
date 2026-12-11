@@ -3,6 +3,7 @@ import { BLOOD_TYPES } from '../constants/nadidonor';
 import type { AboGroup, AuthUser, BloodType, Donor, RhFactor, TabId } from '../types/nadidonor';
 import {
   QUICK_CITIES,
+  canonicalPhoneKey,
   normalizePhoneToken,
   parseDonorImportText,
   type ParsedDonorRow,
@@ -19,6 +20,7 @@ export interface BulkDonorItemInput {
   phone: string;
   city: string;
   bloodType: BloodType;
+  conflictAction?: 'keep_existing' | 'replace_existing';
 }
 
 interface DaftarViewProps {
@@ -26,8 +28,9 @@ interface DaftarViewProps {
   donors: Donor[];
   onRegisterDonor: (
     donor: Omit<Donor, 'id' | 'registeredAt' | 'donations'>,
-    linkToMyAccount?: boolean
-  ) => void;
+    linkToMyAccount?: boolean,
+    duplicateStrategy?: 'keep_existing' | 'replace_existing'
+  ) => Promise<{ ok: boolean; conflictDonor?: Donor }>;
   onBulkRegisterDonors: (
     entries: BulkDonorItemInput[],
     defaultCity: string,
@@ -69,14 +72,27 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
   const [gender, setGender] = useState<'Laki-laki' | 'Perempuan'>('Laki-laki');
   const [weight, setWeight] = useState('');
   const [lastDonorDate, setLastDonorDate] = useState('');
+  const [donorAvailable, setDonorAvailable] = useState(true);
+  const [donorUnavailableReason, setDonorUnavailableReason] = useState('');
 
   // Bulk Import State (Text, CSV, TSV, TXT, JSON)
   const [bulkText, setBulkText] = useState('');
   const [bulkDefaultCity, setBulkDefaultCity] = useState('Kab. Landak');
   const [bulkDefaultBlood, setBulkDefaultBlood] = useState<BloodType>('O+');
   const [parsedRows, setParsedRows] = useState<ParsedDonorRow[]>([]);
+  const [rowConflictActions, setRowConflictActions] = useState<
+    Record<string, 'keep_existing' | 'replace_existing'>
+  >({});
   const [importingBulk, setImportingBulk] = useState(false);
   const bulkFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Single Donor Duplicate Phone Conflict Modal State
+  const [pendingSingleConflict, setPendingSingleConflict] = useState<{
+    existing: Donor;
+    incoming: Omit<Donor, 'id' | 'registeredAt' | 'donations'>;
+    linkToMyAccount: boolean;
+  } | null>(null);
+  const [resolvingSingleConflict, setResolvingSingleConflict] = useState(false);
 
   // Directory Filter State
   const [dirSearch, setDirSearch] = useState('');
@@ -103,6 +119,8 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
       setPhone((prev) => prev || currentUser.phone || '');
       setCity((prev) => (prev && prev !== 'Kab. Landak' ? prev : currentUser.city || 'Kab. Landak'));
       if (currentUser.bloodType) setBloodType(currentUser.bloodType);
+      setDonorAvailable(currentUser.donorAvailable !== false);
+      setDonorUnavailableReason(currentUser.donorUnavailableReason || '');
     }
     if (currentUser.city) {
       setBulkDefaultCity((prev) => (prev === 'Kab. Landak' ? currentUser.city || 'Kab. Landak' : prev));
@@ -111,7 +129,10 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
 
   const age = useMemo(() => calculateAge(dob), [dob]);
   const parsedWeight = useMemo(() => parseFloat(weight), [weight]);
-  const elig = useMemo(() => calculateEligibility(lastDonorDate), [lastDonorDate]);
+  const elig = useMemo(
+    () => calculateEligibility(lastDonorDate, donorAvailable),
+    [lastDonorDate, donorAvailable]
+  );
 
   const cityQuickChoices = useMemo(() => {
     const list: string[] = [...QUICK_CITIES];
@@ -125,7 +146,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
     const q = dirSearch.trim().toLowerCase();
     return donors.filter((d) => {
       if (dirBloodFilter !== 'ALL' && d.bloodType !== dirBloodFilter) return false;
-      if (dirOnlyReady && !calculateEligibility(d.lastDonorDate).eligible) return false;
+      if (dirOnlyReady && !calculateEligibility(d.lastDonorDate, d.donorAvailable).eligible) return false;
       if (q) {
         const hay = `${d.name} ${d.id} ${d.city} ${d.phone} ${d.bloodType}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -149,9 +170,26 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
     setGender('Laki-laki');
     setWeight('');
     setLastDonorDate('');
+    setDonorAvailable(shouldPrefill ? currentUser!.donorAvailable !== false : true);
+    setDonorUnavailableReason(shouldPrefill ? currentUser!.donorUnavailableReason || '' : '');
   };
 
-  const handleSubmitSingle = (e: React.FormEvent) => {
+  const existingDonorByPhoneMap = useMemo(() => {
+    const map = new Map<string, Donor>();
+    for (const d of donors) {
+      const key = canonicalPhoneKey(d.phone);
+      if (key && !map.has(key)) map.set(key, d);
+    }
+    return map;
+  }, [donors]);
+
+  const singleMatchedExisting = useMemo(() => {
+    const key = canonicalPhoneKey(phone);
+    if (!key) return null;
+    return existingDonorByPhoneMap.get(key) || null;
+  }, [phone, existingDonorByPhoneMap]);
+
+  const handleSubmitSingle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) {
       onShowToast('Masuk Diperlukan', 'Silakan masuk akun terlebih dahulu untuk menambahkan pendonor.', true);
@@ -161,7 +199,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
 
     const cleanName = name.trim();
     const cleanPhone = phone.trim();
-    if (cleanName.length < 2 || cleanPhone.replace(/\D/g, '').length < 6) {
+    if (cleanName.length < 2 || !canonicalPhoneKey(cleanPhone)) {
       onShowToast(
         'Nama & Nomor HP Wajib Diisi',
         'Masukkan nama pendonor (min. 2 huruf) dan nomor HP aktif (min. 6 angka).',
@@ -180,23 +218,62 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
       return;
     }
 
-    onRegisterDonor(
-      {
-        name: cleanName,
-        nik,
-        dob,
-        gender,
-        weight: !Number.isNaN(parsedWeight) && parsedWeight > 0 ? parsedWeight : 0,
-        bloodType,
-        phone: cleanPhone,
-        city: city.trim() || 'Kab. Landak',
-        lastDonorDate,
-        donationCount: lastDonorDate ? 1 : 0,
-      },
-      !myLinkedDonor && linkToMyAccount
-    );
+    const incomingPayload: Omit<Donor, 'id' | 'registeredAt' | 'donations'> = {
+      name: cleanName,
+      nik,
+      dob,
+      gender,
+      weight: !Number.isNaN(parsedWeight) && parsedWeight > 0 ? parsedWeight : 0,
+      bloodType,
+      phone: cleanPhone,
+      city: city.trim() || 'Kab. Landak',
+      lastDonorDate,
+      donationCount: lastDonorDate ? 1 : 0,
+      donorAvailable,
+      donorUnavailableReason: donorAvailable ? '' : donorUnavailableReason.trim(),
+    };
+    const shouldLink = !myLinkedDonor && linkToMyAccount;
 
-    resetForm();
+    // Immediate client check so user gets conflict choice modal right away
+    if (singleMatchedExisting) {
+      setPendingSingleConflict({
+        existing: singleMatchedExisting,
+        incoming: incomingPayload,
+        linkToMyAccount: shouldLink,
+      });
+      return;
+    }
+
+    const res = await onRegisterDonor(incomingPayload, shouldLink);
+    if (res.conflictDonor) {
+      setPendingSingleConflict({
+        existing: res.conflictDonor,
+        incoming: incomingPayload,
+        linkToMyAccount: shouldLink,
+      });
+      return;
+    }
+    if (res.ok) {
+      resetForm();
+    }
+  };
+
+  const handleResolveSingleConflict = async (choice: 'keep_existing' | 'replace_existing') => {
+    if (!pendingSingleConflict) return;
+    setResolvingSingleConflict(true);
+    try {
+      const res = await onRegisterDonor(
+        pendingSingleConflict.incoming,
+        pendingSingleConflict.linkToMyAccount,
+        choice
+      );
+      if (res.ok) {
+        setPendingSingleConflict(null);
+        resetForm();
+      }
+    } finally {
+      setResolvingSingleConflict(false);
+    }
   };
 
   // Parse bulk text whenever user clicks Parse or uploads a file
@@ -273,6 +350,79 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
 
   const validParsedRows = useMemo(() => parsedRows.filter((r) => r.valid), [parsedRows]);
 
+  // Detect duplicate phone conflicts against existing directory AND within the uploaded batch
+  const bulkConflictInfo = useMemo(() => {
+    const infoByRowKey: Record<
+      string,
+      {
+        kind: 'existing' | 'batch';
+        otherName: string;
+        otherBlood: BloodType;
+        otherCity: string;
+        otherId?: string;
+        otherRowNumber?: number;
+        lockedByOtherAccount?: boolean;
+      }
+    > = {};
+
+    const firstRowByPhone = new Map<string, { row: ParsedDonorRow; rowNumber: number }>();
+
+    parsedRows.forEach((row, idx) => {
+      if (!row.valid) return;
+      const key = canonicalPhoneKey(row.phone);
+      if (!key) return;
+
+      const existing = existingDonorByPhoneMap.get(key);
+      if (existing) {
+        const lockedByOtherAccount = Boolean(
+          existing.ownerUserId &&
+            currentUser &&
+            existing.ownerUserId !== currentUser.id &&
+            currentUser.role !== 'admin'
+        );
+        infoByRowKey[row.rowKey] = {
+          kind: 'existing',
+          otherName: existing.name,
+          otherBlood: existing.bloodType,
+          otherCity: existing.city,
+          otherId: existing.id,
+          lockedByOtherAccount,
+        };
+        return;
+      }
+
+      const prior = firstRowByPhone.get(key);
+      if (prior) {
+        infoByRowKey[row.rowKey] = {
+          kind: 'batch',
+          otherName: prior.row.name,
+          otherBlood: prior.row.bloodType,
+          otherCity: prior.row.city,
+          otherRowNumber: prior.rowNumber,
+        };
+      } else {
+        firstRowByPhone.set(key, { row, rowNumber: idx + 1 });
+      }
+    });
+
+    return infoByRowKey;
+  }, [parsedRows, existingDonorByPhoneMap, currentUser]);
+
+  const conflictRowKeys = useMemo(() => Object.keys(bulkConflictInfo), [bulkConflictInfo]);
+
+  const setAllConflictActions = (action: 'keep_existing' | 'replace_existing') => {
+    const next: Record<string, 'keep_existing' | 'replace_existing'> = {};
+    for (const key of conflictRowKeys) {
+      const info = bulkConflictInfo[key];
+      if (action === 'replace_existing' && info?.lockedByOtherAccount) {
+        next[key] = 'keep_existing';
+      } else {
+        next[key] = action;
+      }
+    }
+    setRowConflictActions(next);
+  };
+
   const handleSubmitBulk = async () => {
     if (!currentUser) {
       onShowToast('Masuk Diperlukan', 'Silakan masuk akun terlebih dahulu untuk mengimpor pendonor.', true);
@@ -291,6 +441,9 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
           phone: r.phone.trim(),
           city: r.city.trim() || bulkDefaultCity || 'Kab. Landak',
           bloodType: r.bloodType,
+          conflictAction: bulkConflictInfo[r.rowKey]
+            ? rowConflictActions[r.rowKey] || 'keep_existing'
+            : undefined,
         })),
         bulkDefaultCity || 'Kab. Landak',
         bulkDefaultBlood
@@ -298,6 +451,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
       if (ok) {
         setBulkText('');
         setParsedRows([]);
+        setRowConflictActions({});
         setSubTab('directory');
       }
     } finally {
@@ -477,6 +631,13 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                         placeholder="081256789012"
                         className="w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums field-control"
                       />
+                      {singleMatchedExisting && (
+                        <p className="mt-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold pill-warn">
+                          Nomor HP ini sudah terdaftar atas nama{' '}
+                          <strong>{singleMatchedExisting.name}</strong> ({singleMatchedExisting.bloodType} ·{' '}
+                          {singleMatchedExisting.city}). Saat disimpan, Anda dapat memilih data mana yang dipakai.
+                        </p>
+                      )}
                     </div>
 
                     {/* 1-Click Blood Type Selector */}
@@ -540,6 +701,36 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                         })}
                       </div>
                     </div>
+                  </div>
+
+                  {/* Donor Availability Opt-Out Toggle */}
+                  <div className="surface-inset rounded-2xl p-3.5 space-y-2.5">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={!donorAvailable}
+                        onChange={(e) => setDonorAvailable(!e.target.checked)}
+                        className="w-4 h-4 mt-0.5 accent-rose-600 rounded shrink-0"
+                      />
+                      <span className="min-w-0">
+                        <span className="text-xs font-extrabold block">
+                          Nonaktifkan status pendonor (saat ini tidak bisa mendonor)
+                        </span>
+                        <span className="text-[11px] block mt-0.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                          Pendonor tetap tercatat di sistem namun ditandai &ldquo;Tidak Bisa Donor&rdquo; sampai diaktifkan kembali.
+                        </span>
+                      </span>
+                    </label>
+                    {!donorAvailable && (
+                      <input
+                        type="text"
+                        maxLength={140}
+                        value={donorUnavailableReason}
+                        onChange={(e) => setDonorUnavailableReason(e.target.value)}
+                        placeholder="Catatan / alasan singkat (opsional)"
+                        className="w-full rounded-xl px-3 py-2 text-xs field-control"
+                      />
+                    )}
                   </div>
 
                   {/* Collapsible Optional Biometrics */}
@@ -647,7 +838,11 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                   <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-4">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs sm:text-sm font-extrabold">Pratinjau Kartu Pendonor</h3>
-                      <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${elig.eligible ? 'pill-ok' : 'pill-warn'}`}>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                          elig.unavailable ? 'pill-crit' : elig.eligible ? 'pill-ok' : 'pill-warn'
+                        }`}
+                      >
                         {elig.label}
                       </span>
                     </div>
@@ -703,6 +898,9 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                           </span>
                         </div>
                       </div>
+                      <p className="mt-2.5 text-[9px] text-center tracking-wide text-white/75 font-semibold">
+                        Kartu Digital Resmi · Dicetak di https://nadidonor.my.id
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -903,6 +1101,38 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                       </div>
                     </div>
 
+                    {conflictRowKeys.length > 0 && (
+                      <div className="surface-inset rounded-2xl p-4 space-y-2.5 border" style={{ borderColor: 'var(--accent)' }}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs sm:text-sm font-extrabold" style={{ color: 'var(--accent)' }}>
+                              Terdeteksi {conflictRowKeys.length} Nomor HP Sama (Bentrok)
+                            </p>
+                            <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                              Nomor HP tidak boleh ganda. Pilih di tiap baris apakah ingin mempertahankan{' '}
+                              <strong>Data Lama</strong> atau memperbarui dengan <strong>Data Baru</strong>.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setAllConflictActions('keep_existing')}
+                              className="btn-tactile min-h-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold"
+                            >
+                              Semua: Simpan Data Lama
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAllConflictActions('replace_existing')}
+                              className="btn-cta min-h-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold"
+                            >
+                              Semua: Simpan Data Baru
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
@@ -912,78 +1142,136 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                             <th className="py-2 px-2">No. HP / WA *</th>
                             <th className="py-2 px-2">Domisili</th>
                             <th className="py-2 px-2">Gol. Darah</th>
-                            <th className="py-2 px-2 text-right">Aksi</th>
+                            <th className="py-2 px-2 text-right">Status &amp; Pilihan Data</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y" style={{ borderColor: 'var(--border-control)' }}>
-                          {parsedRows.map((row, idx) => (
-                            <tr key={row.rowKey}>
-                              <td className="py-2 px-2 tabular-nums font-bold" style={{ color: 'var(--text-muted)' }}>
-                                {idx + 1}
-                              </td>
-                              <td className="py-2 px-2 min-w-[160px]">
-                                <input
-                                  type="text"
-                                  value={row.name}
-                                  onChange={(e) => updateParsedRow(row.rowKey, { name: e.target.value })}
-                                  placeholder="Nama lengkap"
-                                  className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
-                                />
-                              </td>
-                              <td className="py-2 px-2 min-w-[140px]">
-                                <input
-                                  type="tel"
-                                  value={row.phone}
-                                  onChange={(e) => updateParsedRow(row.rowKey, { phone: e.target.value })}
-                                  placeholder="0812..."
-                                  className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs tabular-nums"
-                                />
-                              </td>
-                              <td className="py-2 px-2 min-w-[140px]">
-                                <input
-                                  type="text"
-                                  value={row.city}
-                                  onChange={(e) => updateParsedRow(row.rowKey, { city: e.target.value })}
-                                  placeholder="Domisili"
-                                  className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs"
-                                />
-                              </td>
-                              <td className="py-2 px-2 min-w-[95px]">
-                                <select
-                                  value={row.bloodType}
-                                  onChange={(e) =>
-                                    updateParsedRow(row.rowKey, { bloodType: e.target.value as BloodType })
-                                  }
-                                  className="field-control w-full rounded-lg px-2 py-1.5 text-xs font-extrabold"
-                                >
-                                  {BLOOD_TYPES.map((bt) => (
-                                    <option key={bt} value={bt}>
-                                      {bt}
-                                    </option>
-                                  ))}
-                                </select>
-                              </td>
-                              <td className="py-2 px-2 text-right whitespace-nowrap">
-                                <span
-                                  className={`inline-block mr-2 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                                    row.valid ? 'pill-ok' : 'pill-warn'
-                                  }`}
-                                >
-                                  {row.valid ? 'Siap' : 'Cek HP/Nama'}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setParsedRows((prev) => prev.filter((r) => r.rowKey !== row.rowKey))
-                                  }
-                                  className="btn-tactile min-h-0 px-2 py-1 rounded-lg text-[11px] font-extrabold"
-                                  title="Hapus baris"
-                                >
-                                  ✕
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                          {parsedRows.map((row, idx) => {
+                            const conflict = bulkConflictInfo[row.rowKey];
+                            const selectedAction = rowConflictActions[row.rowKey] || 'keep_existing';
+                            return (
+                              <tr key={row.rowKey}>
+                                <td className="py-2 px-2 tabular-nums font-bold align-top pt-3" style={{ color: 'var(--text-muted)' }}>
+                                  {idx + 1}
+                                </td>
+                                <td className="py-2 px-2 min-w-[160px] align-top">
+                                  <input
+                                    type="text"
+                                    value={row.name}
+                                    onChange={(e) => updateParsedRow(row.rowKey, { name: e.target.value })}
+                                    placeholder="Nama lengkap"
+                                    className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                                  />
+                                  {conflict && (
+                                    <p className="text-[10px] mt-1 font-bold" style={{ color: 'var(--accent)' }}>
+                                      {conflict.kind === 'existing'
+                                        ? `Lama (${conflict.otherId}): ${conflict.otherName} · ${conflict.otherBlood} · ${conflict.otherCity}`
+                                        : `Sama dgn baris #${conflict.otherRowNumber}: ${conflict.otherName} · ${conflict.otherBlood}`}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="py-2 px-2 min-w-[140px] align-top">
+                                  <input
+                                    type="tel"
+                                    value={row.phone}
+                                    onChange={(e) => updateParsedRow(row.rowKey, { phone: e.target.value })}
+                                    placeholder="0812..."
+                                    className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs tabular-nums"
+                                  />
+                                </td>
+                                <td className="py-2 px-2 min-w-[140px] align-top">
+                                  <input
+                                    type="text"
+                                    value={row.city}
+                                    onChange={(e) => updateParsedRow(row.rowKey, { city: e.target.value })}
+                                    placeholder="Domisili"
+                                    className="field-control w-full rounded-lg px-2.5 py-1.5 text-xs"
+                                  />
+                                </td>
+                                <td className="py-2 px-2 min-w-[95px] align-top">
+                                  <select
+                                    value={row.bloodType}
+                                    onChange={(e) =>
+                                      updateParsedRow(row.rowKey, { bloodType: e.target.value as BloodType })
+                                    }
+                                    className="field-control w-full rounded-lg px-2 py-1.5 text-xs font-extrabold"
+                                  >
+                                    {BLOOD_TYPES.map((bt) => (
+                                      <option key={bt} value={bt}>
+                                        {bt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="py-2 px-2 text-right whitespace-nowrap align-top">
+                                  <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                                    {conflict ? (
+                                      <div className="inline-flex items-center rounded-lg p-0.5 surface-inset gap-0.5">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setRowConflictActions((prev) => ({
+                                              ...prev,
+                                              [row.rowKey]: 'keep_existing',
+                                            }))
+                                          }
+                                          className="px-2 py-1 rounded-md text-[10px] font-extrabold transition"
+                                          style={
+                                            selectedAction === 'keep_existing'
+                                              ? { background: 'var(--surface-strong)', color: 'var(--text-primary)', boxShadow: 'var(--shadow-outset)' }
+                                              : { color: 'var(--text-muted)' }
+                                          }
+                                        >
+                                          Simpan Lama
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={conflict.lockedByOtherAccount}
+                                          title={
+                                            conflict.lockedByOtherAccount
+                                              ? 'Tertaut ke Kartu Pribadi akun lain (hanya pemilik/Admin yang bisa menimpa)'
+                                              : 'Timpa data lama dengan baris ini'
+                                          }
+                                          onClick={() =>
+                                            setRowConflictActions((prev) => ({
+                                              ...prev,
+                                              [row.rowKey]: 'replace_existing',
+                                            }))
+                                          }
+                                          className="px-2 py-1 rounded-md text-[10px] font-extrabold transition disabled:opacity-40"
+                                          style={
+                                            selectedAction === 'replace_existing'
+                                              ? { background: 'var(--accent)', color: '#ffffff' }
+                                              : { color: 'var(--text-muted)' }
+                                          }
+                                        >
+                                          Simpan Baru
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span
+                                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                          row.valid ? 'pill-ok' : 'pill-warn'
+                                        }`}
+                                      >
+                                        {row.valid ? 'Siap' : 'Cek HP/Nama'}
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setParsedRows((prev) => prev.filter((r) => r.rowKey !== row.rowKey))
+                                      }
+                                      className="btn-tactile min-h-0 px-2 py-1 rounded-lg text-[11px] font-extrabold"
+                                      title="Hapus baris"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1043,7 +1331,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 desk:grid-cols-3 gap-4">
               {filteredDonors.map((d) => {
-                const dElig = calculateEligibility(d.lastDonorDate);
+                const dElig = calculateEligibility(d.lastDonorDate, d.donorAvailable);
                 const dAge = calculateAge(d.dob);
                 const canEdit =
                   Boolean(currentUser) &&
@@ -1083,7 +1371,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                         </div>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
-                            dElig.eligible ? 'pill-ok' : 'pill-warn'
+                            dElig.unavailable ? 'pill-crit' : dElig.eligible ? 'pill-ok' : 'pill-warn'
                           }`}
                         >
                           {dElig.label}
@@ -1113,6 +1401,11 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                             {d.donationCount || 0} Kantong · {formatDateID(d.lastDonorDate)}
                           </span>
                         </div>
+                        {dElig.unavailable && d.donorUnavailableReason && (
+                          <div className="pt-1 border-t text-[11px]" style={{ borderColor: 'var(--border-control)', color: 'var(--text-secondary)' }}>
+                            Catatan: {d.donorUnavailableReason}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1150,6 +1443,116 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Duplicate Phone Conflict Resolution Modal (Single Donor Add) */}
+      {pendingSingleConflict && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dup-phone-title"
+        >
+          <div className="surface-card rounded-3xl w-full max-w-xl p-5 sm:p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="pill-warn px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase">
+                  Nomor HP Sama Terdeteksi
+                </span>
+                <h2 id="dup-phone-title" className="fluid-h2 font-extrabold mt-1">
+                  Pilih Data Pendonor yang Akan Disimpan
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Nomor HP <strong className="tabular-nums">{pendingSingleConflict.incoming.phone}</strong> sudah terdaftar.
+                  Agar nomor HP tidak bentrok ganda, pilih salah satu data di bawah ini:
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingSingleConflict(null)}
+                className="btn-tactile min-h-0 px-2.5 py-1 rounded-xl text-xs font-extrabold shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Old Data Card */}
+              <div className="surface-inset rounded-2xl p-3.5 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                    Data Lama (Tersimpan)
+                  </span>
+                  <span className="pill-ok px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                    {pendingSingleConflict.existing.bloodType}
+                  </span>
+                </div>
+                <p className="text-sm font-extrabold">{pendingSingleConflict.existing.name}</p>
+                <p className="tabular-nums font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  HP: {pendingSingleConflict.existing.phone}
+                </p>
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  Domisili: <strong>{pendingSingleConflict.existing.city}</strong>
+                </p>
+                <p className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  ID: {pendingSingleConflict.existing.id}
+                </p>
+              </div>
+
+              {/* New Data Card */}
+              <div
+                className="surface-inset rounded-2xl p-3.5 space-y-1.5 text-xs border"
+                style={{ borderColor: 'var(--accent)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                    Data Baru (Akan Masuk)
+                  </span>
+                  <span className="pill-crit px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                    {pendingSingleConflict.incoming.bloodType}
+                  </span>
+                </div>
+                <p className="text-sm font-extrabold">{pendingSingleConflict.incoming.name}</p>
+                <p className="tabular-nums font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  HP: {pendingSingleConflict.incoming.phone}
+                </p>
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  Domisili: <strong>{pendingSingleConflict.incoming.city}</strong>
+                </p>
+                <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                  Akan menggantikan detail data lama (riwayat donor tetap aman)
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-control)' }}>
+              <button
+                type="button"
+                disabled={resolvingSingleConflict}
+                onClick={() => setPendingSingleConflict(null)}
+                className="btn-tactile px-3.5 py-2.5 rounded-xl text-xs font-bold"
+              >
+                Ubah Nomor HP
+              </button>
+              <button
+                type="button"
+                disabled={resolvingSingleConflict}
+                onClick={() => void handleResolveSingleConflict('keep_existing')}
+                className="btn-tactile px-4 py-2.5 rounded-xl text-xs font-extrabold"
+              >
+                Pertahankan Data Lama
+              </button>
+              <button
+                type="button"
+                disabled={resolvingSingleConflict}
+                onClick={() => void handleResolveSingleConflict('replace_existing')}
+                className="btn-cta px-4 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+              >
+                {resolvingSingleConflict ? 'Menyimpan...' : 'Simpan Data Baru (Timpa Lama)'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

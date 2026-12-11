@@ -28,6 +28,7 @@ interface KartuViewProps {
   ) => void;
   onCopyText: (text: string, title: string) => void;
   onOpenQrVerify: (donor: Donor) => void;
+  onToggleDonorAvailability?: (donor: Donor, nextAvailable: boolean) => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
 }
 
@@ -49,6 +50,7 @@ export const KartuView: React.FC<KartuViewProps> = ({
   onRecordDonationToday,
   onCopyText,
   onOpenQrVerify,
+  onToggleDonorAvailability,
   onShowToast,
 }) => {
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
@@ -85,7 +87,7 @@ export const KartuView: React.FC<KartuViewProps> = ({
     .map((p) => p[0]?.toUpperCase() || '')
     .join('');
 
-  const elig = calculateEligibility(donor.lastDonorDate);
+  const elig = calculateEligibility(donor.lastDonorDate, donor.donorAvailable);
   const age = calculateAge(donor.dob);
   const rules = TRANSFUSION_RULES[donor.bloodType] || TRANSFUSION_RULES['O+'];
   const pal = resolveCardSkinPalette(cardSkin, appTheme);
@@ -313,22 +315,27 @@ export const KartuView: React.FC<KartuViewProps> = ({
                   </div>
                 </div>
 
-                {/* Bottom Row */}
-                <div className="pt-2 border-t border-white/20 flex items-center justify-between gap-2 text-[11px] sm:text-xs relative z-10">
-                  <div>
-                    <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Terbit</span>
-                    <span className="font-bold tabular-nums">{formatDateID(donor.registeredAt)}</span>
+                {/* Bottom Row + Official Credit */}
+                <div className="pt-1.5 border-t border-white/20 space-y-1 relative z-10">
+                  <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                    <div>
+                      <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Terbit</span>
+                      <span className="font-bold tabular-nums">{formatDateID(donor.registeredAt)}</span>
+                    </div>
+                    <div>
+                      <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Domisili</span>
+                      <span className="font-bold truncate max-w-[110px] block">{donor.city}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Kelayakan</span>
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-white/20 font-extrabold text-[10px] sm:text-[11px] tabular-nums">
+                        {elig.label}
+                      </span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Domisili</span>
-                    <span className="font-bold truncate max-w-[110px] block">{donor.city}</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[8px] sm:text-[9px] uppercase opacity-70 block">Kelayakan</span>
-                    <span className="inline-block px-2 py-0.5 rounded-md bg-white/20 font-extrabold text-[10px] sm:text-[11px] tabular-nums">
-                      {elig.label}
-                    </span>
-                  </div>
+                  <p className="text-[8px] sm:text-[9px] text-center tracking-wide text-white/75 font-semibold pt-0.5">
+                    Kartu Digital Resmi · Dicetak di https://nadidonor.my.id
+                  </p>
                 </div>
               </div>
 
@@ -380,6 +387,9 @@ export const KartuView: React.FC<KartuViewProps> = ({
                   </div>
                   <p className="text-[9px] text-slate-400 pt-0.5">
                     Catatan Medis: Tunjukkan kode QR ini kepada petugas UTD PMI saat registrasi donor.
+                  </p>
+                  <p className="text-[8px] sm:text-[9px] text-slate-500 text-center tracking-wide pt-0.5">
+                    Kartu Digital Resmi · Dicetak di https://nadidonor.my.id
                   </p>
                 </div>
               </div>
@@ -453,11 +463,43 @@ export const KartuView: React.FC<KartuViewProps> = ({
                   {count} Kantong ({count * 350} mL)
                 </dd>
               </div>
+              <div className="flex justify-between items-center gap-2">
+                <dt style={{ color: 'var(--text-muted)' }}>Status Ketersediaan</dt>
+                <dd>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                      elig.unavailable ? 'pill-crit' : elig.eligible ? 'pill-ok' : 'pill-warn'
+                    }`}
+                  >
+                    {elig.label}
+                  </span>
+                </dd>
+              </div>
+              {elig.unavailable && donor.donorUnavailableReason && (
+                <div className="flex justify-between gap-2">
+                  <dt style={{ color: 'var(--text-muted)' }}>Catatan</dt>
+                  <dd className="font-semibold text-right" style={{ color: 'var(--text-secondary)' }}>
+                    {donor.donorUnavailableReason}
+                  </dd>
+                </div>
+              )}
               <div className="flex justify-between">
                 <dt style={{ color: 'var(--text-muted)' }}>Jadwal Donor Berikutnya</dt>
-                <dd className="font-extrabold tabular-nums">{elig.nextStr}</dd>
+                <dd className="font-extrabold tabular-nums text-right">{elig.nextStr}</dd>
               </div>
             </dl>
+
+            {canRecordDonation && onToggleDonorAvailability && (
+              <button
+                type="button"
+                onClick={() => onToggleDonorAvailability(donor, donor.donorAvailable === false)}
+                className="w-full py-2 px-3.5 rounded-xl text-xs font-extrabold btn-tactile"
+              >
+                {donor.donorAvailable === false
+                  ? 'Aktifkan Kembali Status Pendonor'
+                  : 'Nonaktifkan Status Pendonor (Tidak Bisa Donor)'}
+              </button>
+            )}
 
             <div className="pt-3 border-t flex flex-col sm:flex-row gap-2" style={{ borderColor: 'var(--border-control)' }}>
               {canRecordDonation ? (

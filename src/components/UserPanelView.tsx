@@ -41,6 +41,9 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   const [phone, setPhone] = useState(user?.phone || '');
   const [city, setCity] = useState(user?.city || 'Kab. Landak');
   const [bloodType, setBloodType] = useState<BloodType>(user?.bloodType || 'O+');
+  const [donorAvailable, setDonorAvailable] = useState<boolean>(user?.donorAvailable !== false);
+  const [donorUnavailableReason, setDonorUnavailableReason] = useState(user?.donorUnavailableReason || '');
+  const [togglingAvailability, setTogglingAvailability] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -82,6 +85,8 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
       setPhone(user.phone || '');
       setCity(user.city || 'Kab. Landak');
       setBloodType(user.bloodType || 'O+');
+      setDonorAvailable(user.donorAvailable !== false);
+      setDonorUnavailableReason(user.donorUnavailableReason || '');
       if (user.role === 'admin') {
         void loadAdminUsers();
       }
@@ -174,6 +179,8 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
           phone: phone.trim(),
           city: city.trim(),
           bloodType,
+          donorAvailable,
+          donorUnavailableReason: donorAvailable ? '' : donorUnavailableReason.trim(),
         }),
       });
       const data = (await resp.json()) as { user?: AuthUser; error?: string };
@@ -185,12 +192,46 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
       await onRefreshPlatformData();
       onShowToast(
         'Profil & Kartu Diperbarui',
-        'Perubahan biodata dan foto profil telah tersinkron dengan Kartu Donor Digital Anda.'
+        'Perubahan biodata, status pendonor, dan foto profil telah tersinkron dengan Kartu Donor Digital Anda.'
       );
     } catch {
       onShowToast('Koneksi Bermasalah', 'Tidak dapat terhubung ke server.', true);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleQuickToggleDonorAvailability = async (nextAvailable: boolean) => {
+    setTogglingAvailability(true);
+    try {
+      const resp = await fetch('/api/user/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          donorAvailable: nextAvailable,
+          donorUnavailableReason: nextAvailable ? '' : donorUnavailableReason.trim(),
+        }),
+      });
+      const data = (await resp.json()) as { user?: AuthUser; error?: string };
+      if (!resp.ok || !data.user) {
+        onShowToast('Gagal Mengubah Status', data.error || 'Terjadi kesalahan saat memperbarui status donor.', true);
+        return;
+      }
+      setDonorAvailable(data.user.donorAvailable !== false);
+      setDonorUnavailableReason(data.user.donorUnavailableReason || '');
+      onUserUpdated(data.user);
+      await onRefreshPlatformData();
+      onShowToast(
+        nextAvailable ? 'Status Pendonor Diaktifkan' : 'Status Pendonor Dinonaktifkan',
+        nextAvailable
+          ? 'Anda kembali ditandai siap untuk mendonor darah.'
+          : 'Akun dan kartu Anda kini ditandai Tidak Bisa Donor.'
+      );
+    } catch {
+      onShowToast('Koneksi Bermasalah', 'Tidak dapat terhubung ke server.', true);
+    } finally {
+      setTogglingAvailability(false);
     }
   };
 
@@ -346,6 +387,44 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
               </p>
               <p className="text-sm font-extrabold mt-0.5 tabular-nums">{bookings.length} Tiket</p>
             </div>
+          </div>
+
+          {/* Quick Donor Availability Toggle */}
+          <div className="surface-inset rounded-2xl p-3.5 mt-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                  Status Ketersediaan Donor
+                </p>
+                <p className="text-xs font-extrabold mt-0.5">
+                  {donorAvailable ? 'Aktif / Bisa Mendonor' : 'Dinonaktifkan (Tidak Bisa Donor)'}
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold whitespace-nowrap ${
+                  donorAvailable ? 'pill-ok' : 'pill-crit'
+                }`}
+              >
+                {donorAvailable ? 'Bisa Donor' : 'Nonaktif'}
+              </span>
+            </div>
+            {!donorAvailable && donorUnavailableReason && (
+              <p className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                Catatan: {donorUnavailableReason}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={togglingAvailability}
+              onClick={() => void handleQuickToggleDonorAvailability(!donorAvailable)}
+              className="btn-tactile w-full rounded-xl py-2 px-3 text-xs font-extrabold disabled:opacity-60"
+            >
+              {togglingAvailability
+                ? 'Memperbarui Status...'
+                : donorAvailable
+                  ? 'Nonaktifkan (Saya Tidak Bisa Donor)'
+                  : 'Aktifkan Kembali Status Pendonor'}
+            </button>
           </div>
 
           <div className="flex flex-wrap gap-2 mt-4">
@@ -558,6 +637,40 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
                   placeholder="0812-xxxx-xxxx"
                   className="field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
                 />
+              </div>
+
+              <div className="sm:col-span-2 surface-inset rounded-2xl p-3.5 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!donorAvailable}
+                    onChange={(e) => setDonorAvailable(!e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-rose-600 rounded shrink-0"
+                  />
+                  <span className="min-w-0">
+                    <span className="text-xs font-extrabold block">
+                      Nonaktifkan status pendonor (saya saat ini tidak bisa mendonor)
+                    </span>
+                    <span className="text-[11px] block mt-0.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      Jika dicentang, status di direktori, pencarian pendonor cocok, dan Kartu Digital akan ditandai &ldquo;Tidak Bisa Donor&rdquo;.
+                    </span>
+                  </span>
+                </label>
+                {!donorAvailable && (
+                  <div>
+                    <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Alasan / Catatan Singkat (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={140}
+                      value={donorUnavailableReason}
+                      onChange={(e) => setDonorUnavailableReason(e.target.value)}
+                      placeholder="Mis. sedang pemulihan, konsumsi obat, atau tidak memenuhi syarat sementara"
+                      className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-semibold"
+                    />
+                  </div>
+                )}
               </div>
             </div>
 

@@ -1,6 +1,6 @@
 export type ThemeMode = 'glass' | 'neon' | 'neumorph';
 export type CardSkin = 'sync' | 'crimson' | 'obsidian' | 'platinum';
-export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'akun' | 'admin';
+export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'donasi' | 'akun' | 'admin';
 
 export type AuthProvider = 'google' | 'email';
 export type UserRole = 'user' | 'admin';
@@ -18,6 +18,8 @@ export interface AuthUser {
   phone?: string;
   city?: string;
   linkedDonorId?: string;
+  donorAvailable?: boolean;
+  donorUnavailableReason?: string;
   googleLinked?: boolean;
   hasPassword?: boolean;
   turnstileVerified?: boolean;
@@ -87,6 +89,8 @@ export interface Donor {
   avatarUrl?: string;
   ownerUserId?: string;
   createdByUserId?: string;
+  donorAvailable?: boolean;
+  donorUnavailableReason?: string;
   donations?: DonationRecord[];
 }
 
@@ -177,4 +181,49 @@ export interface SiteSettings {
   adsensePublisherId: string;
   adsenseEnabled: boolean;
   updatedAt?: string;
+}
+
+export type DonationAccountType = 'bank' | 'ewallet' | 'qris' | 'other';
+
+export interface DonationAccount {
+  id: string;
+  type: DonationAccountType;
+  provider: string;
+  accountNumber: string;
+  accountName: string;
+  note?: string;
+}
+
+export interface DonationSettings {
+  enabled: boolean;
+  title: string;
+  subtitle: string;
+  description: string;
+  targetAmount: number;
+  qrisImageUrl: string;
+  contactWhatsapp: string;
+  contactNote: string;
+  accounts: DonationAccount[];
+  commentsEnabled: boolean;
+  commentsPerPage: number;
+  allowAnonymousName: boolean;
+  showAmountField: boolean;
+  requireLoginToComment: boolean;
+  updatedAt?: string;
+}
+
+export interface DonationComment {
+  id: string;
+  authorName: string;
+  displayName: string;
+  hideName: boolean;
+  amount: number;
+  message: string;
+  userId?: string;
+  createdAt: string;
+}
+
+export interface UserDonorPreference {
+  donorAvailable: boolean;
+  donorUnavailableReason?: string;
 }

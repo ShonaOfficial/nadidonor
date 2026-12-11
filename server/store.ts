@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
   DEFAULT_REQUESTS,
   DEFAULT_SITE_SETTINGS,
@@ -11,8 +12,11 @@ import type {
   BloodStockItem,
   BloodType,
   BookingTicket,
+  DonationComment,
+  DonationSettings,
   Donor,
   SiteSettings,
+  UserDonorPreference,
 } from '../src/types/nadidonor.ts';
 import { ensureD1Schema, enqueueD1Task, isD1Configured, queryD1 } from './d1Client.ts';
 
@@ -34,6 +38,8 @@ export interface ServerUser {
   phone?: string;
   city?: string;
   linkedDonorId?: string;
+  donorAvailable?: boolean;
+  donorUnavailableReason?: string;
   googleLinked?: boolean;
   turnstileVerified?: boolean;
   createdAt: string;
@@ -53,6 +59,8 @@ export interface PublicUser {
   phone?: string;
   city?: string;
   linkedDonorId?: string;
+  donorAvailable?: boolean;
+  donorUnavailableReason?: string;
   googleLinked?: boolean;
   hasPassword?: boolean;
   turnstileVerified?: boolean;
@@ -100,6 +108,9 @@ export interface NadiDonorStore {
   bookings: BookingTicket[];
   stockData: BloodStockItem[];
   siteSettings: SiteSettings;
+  donationSettings: DonationSettings;
+  donationComments: DonationComment[];
+  userDonorPrefs: Record<string, UserDonorPreference>;
   auditLogs: AuditLogEntry[];
 }
 
@@ -116,6 +127,9 @@ function createInitialStore(): NadiDonorStore {
     bookings: [],
     stockData: structuredClone(DEFAULT_STOCK_DATA),
     siteSettings: structuredClone(DEFAULT_SITE_SETTINGS),
+    donationSettings: structuredClone(DEFAULT_DONATION_SETTINGS),
+    donationComments: [],
+    userDonorPrefs: {},
     auditLogs: [],
   };
 }
@@ -123,6 +137,7 @@ function createInitialStore(): NadiDonorStore {
 const globalRef = globalThis as typeof globalThis & {
   __nadidonorStore?: NadiDonorStore;
   __nadidonorMediaFallback?: Map<string, MediaAsset>;
+  __nadidonorD1HydratedOk?: boolean;
 };
 
 function loadLocalMediaMap(): Map<string, MediaAsset> {
@@ -170,10 +185,32 @@ export function loadStore(): NadiDonorStore {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw) as Partial<NadiDonorStore>;
       const initial = createInitialStore();
+      const userDonorPrefs =
+        parsed.userDonorPrefs && typeof parsed.userDonorPrefs === 'object'
+          ? parsed.userDonorPrefs
+          : {};
+      const loadedUsers: ServerUser[] = Array.isArray(parsed.users)
+        ? parsed.users.map((u) => {
+            const pref = userDonorPrefs[u.id];
+            return {
+              ...u,
+              donorAvailable:
+                typeof u.donorAvailable === 'boolean'
+                  ? u.donorAvailable
+                  : pref
+                    ? pref.donorAvailable !== false
+                    : true,
+              donorUnavailableReason:
+                typeof u.donorUnavailableReason === 'string'
+                  ? u.donorUnavailableReason
+                  : pref?.donorUnavailableReason || '',
+            };
+          })
+        : [];
       globalRef.__nadidonorStore = {
-        users: Array.isArray(parsed.users) ? parsed.users : [],
+        users: loadedUsers,
         adminPasscodeHash: typeof parsed.adminPasscodeHash === 'string' ? parsed.adminPasscodeHash : null,
-        donors: Array.isArray(parsed.donors) && parsed.donors.length > 0 ? parsed.donors : initial.donors,
+        donors: Array.isArray(parsed.donors) ? parsed.donors : initial.donors,
         requests: Array.isArray(parsed.requests) ? parsed.requests : initial.requests,
         bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
         stockData: Array.isArray(parsed.stockData) && parsed.stockData.length > 0 ? parsed.stockData : initial.stockData,
@@ -181,6 +218,18 @@ export function loadStore(): NadiDonorStore {
           parsed.siteSettings && typeof parsed.siteSettings === 'object'
             ? { ...initial.siteSettings, ...parsed.siteSettings }
             : initial.siteSettings,
+        donationSettings:
+          parsed.donationSettings && typeof parsed.donationSettings === 'object'
+            ? {
+                ...initial.donationSettings,
+                ...parsed.donationSettings,
+                accounts: Array.isArray(parsed.donationSettings.accounts)
+                  ? parsed.donationSettings.accounts
+                  : [],
+              }
+            : initial.donationSettings,
+        donationComments: Array.isArray(parsed.donationComments) ? parsed.donationComments : [],
+        userDonorPrefs,
         auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       };
       return globalRef.__nadidonorStore;
@@ -206,6 +255,9 @@ async function persistFullStoreToD1(store: NadiDonorStore): Promise<void> {
     ['bookings', store.bookings],
     ['stockData', store.stockData],
     ['siteSettings', store.siteSettings],
+    ['donationSettings', store.donationSettings],
+    ['donationComments', store.donationComments],
+    ['userDonorPrefs', store.userDonorPrefs],
     ['adminPasscodeHash', store.adminPasscodeHash],
   ];
 
@@ -305,35 +357,34 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
     );
 
     if (collectionRows.length === 0 && userRows.length === 0) {
-      // Seed empty D1 database with initial data
-      await persistFullStoreToD1(local);
+      // Seed brand-new empty D1 database safely with INSERT OR IGNORE so existing data can never be clobbered
+      const now = new Date().toISOString();
+      const seedEntries: Array<[string, unknown]> = [
+        ['donors', local.donors],
+        ['requests', local.requests],
+        ['bookings', local.bookings],
+        ['stockData', local.stockData],
+        ['siteSettings', local.siteSettings],
+        ['donationSettings', local.donationSettings],
+        ['donationComments', local.donationComments],
+        ['userDonorPrefs', local.userDonorPrefs],
+        ['adminPasscodeHash', local.adminPasscodeHash],
+      ];
+      for (const [key, value] of seedEntries) {
+        await queryD1(
+          `INSERT OR IGNORE INTO app_collections (collection_key, json_data, updated_at)
+           VALUES (?, ?, ?)`,
+          [key, JSON.stringify(value), now]
+        );
+      }
+      globalRef.__nadidonorD1HydratedOk = true;
       return { d1Active: true };
-    }
-
-    if (userRows.length > 0) {
-      local.users = userRows.map((r) => ({
-        id: r.id,
-        name: r.name,
-        email: r.email,
-        avatarUrl: r.avatar_url || '',
-        role: r.role === 'admin' ? 'admin' : 'user',
-        status: r.status === 'suspended' ? 'suspended' : 'active',
-        provider: r.provider === 'google' ? 'google' : 'email',
-        passwordHash: r.password_hash || undefined,
-        bloodType: r.blood_type || undefined,
-        phone: r.phone || undefined,
-        city: r.city || undefined,
-        linkedDonorId: r.linked_donor_id || undefined,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-        lastLoginAt: r.last_login_at,
-      }));
     }
 
     for (const row of collectionRows) {
       try {
         const parsed = JSON.parse(row.json_data);
-        if (row.collection_key === 'donors' && Array.isArray(parsed) && parsed.length > 0) {
+        if (row.collection_key === 'donors' && Array.isArray(parsed)) {
           local.donors = parsed;
         } else if (row.collection_key === 'requests' && Array.isArray(parsed)) {
           local.requests = parsed;
@@ -343,12 +394,49 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
           local.stockData = parsed;
         } else if (row.collection_key === 'siteSettings' && parsed && typeof parsed === 'object') {
           local.siteSettings = { ...DEFAULT_SITE_SETTINGS, ...parsed };
+        } else if (row.collection_key === 'donationSettings' && parsed && typeof parsed === 'object') {
+          local.donationSettings = {
+            ...DEFAULT_DONATION_SETTINGS,
+            ...parsed,
+            accounts: Array.isArray((parsed as Partial<DonationSettings>).accounts)
+              ? (parsed as DonationSettings).accounts
+              : [],
+          };
+        } else if (row.collection_key === 'donationComments' && Array.isArray(parsed)) {
+          local.donationComments = parsed;
+        } else if (row.collection_key === 'userDonorPrefs' && parsed && typeof parsed === 'object') {
+          local.userDonorPrefs = parsed as Record<string, UserDonorPreference>;
         } else if (row.collection_key === 'adminPasscodeHash') {
           local.adminPasscodeHash = typeof parsed === 'string' ? parsed : null;
         }
       } catch {
         // ignore invalid collection JSON
       }
+    }
+
+    if (userRows.length > 0) {
+      local.users = userRows.map((r) => {
+        const pref = local.userDonorPrefs[r.id];
+        return {
+          id: r.id,
+          name: r.name,
+          email: r.email,
+          avatarUrl: r.avatar_url || '',
+          role: r.role === 'admin' ? 'admin' : 'user',
+          status: r.status === 'suspended' ? 'suspended' : 'active',
+          provider: r.provider === 'google' ? 'google' : 'email',
+          passwordHash: r.password_hash || undefined,
+          bloodType: r.blood_type || undefined,
+          phone: r.phone || undefined,
+          city: r.city || undefined,
+          linkedDonorId: r.linked_donor_id || undefined,
+          donorAvailable: pref ? pref.donorAvailable !== false : true,
+          donorUnavailableReason: pref?.donorUnavailableReason || '',
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+          lastLoginAt: r.last_login_at,
+        };
+      });
     }
 
     if (auditRows.length > 0) {
@@ -363,14 +451,25 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
     }
 
     globalRef.__nadidonorStore = local;
+    globalRef.__nadidonorD1HydratedOk = true;
     return { d1Active: true };
   } catch (err) {
+    globalRef.__nadidonorD1HydratedOk = false;
     console.error('Failed to hydrate from Cloudflare D1, using local fallback:', err);
     return { d1Active: false };
   }
 }
 
 export function saveStore(store: NadiDonorStore): void {
+  const nextPrefs: Record<string, UserDonorPreference> = { ...(store.userDonorPrefs || {}) };
+  for (const u of store.users) {
+    nextPrefs[u.id] = {
+      donorAvailable: u.donorAvailable !== false,
+      donorUnavailableReason: u.donorUnavailableReason || '',
+    };
+  }
+  store.userDonorPrefs = nextPrefs;
+
   globalRef.__nadidonorStore = store;
   try {
     if (!fs.existsSync(DATA_DIR)) {
@@ -383,7 +482,9 @@ export function saveStore(store: NadiDonorStore): void {
     console.error('Failed to persist store locally:', err);
   }
 
-  if (isD1Configured()) {
+  // Only push full store snapshots to D1 if startup hydration succeeded,
+  // preventing transient startup errors from ever overwriting live D1 data with local defaults.
+  if (isD1Configured() && globalRef.__nadidonorD1HydratedOk) {
     const snapshot = structuredClone(store);
     enqueueD1Task(async () => {
       await persistFullStoreToD1(snapshot);
@@ -395,6 +496,8 @@ export function toPublicUser(user: ServerUser): PublicUser {
   const { passwordHash, ...safe } = user;
   return {
     ...safe,
+    donorAvailable: user.donorAvailable !== false,
+    donorUnavailableReason: user.donorUnavailableReason || '',
     googleLinked: Boolean(user.googleLinked || user.provider === 'google'),
     hasPassword: Boolean(passwordHash),
   };

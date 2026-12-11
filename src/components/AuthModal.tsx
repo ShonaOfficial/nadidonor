@@ -49,6 +49,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [bloodType, setBloodType] = useState<BloodType>('O+');
   const [city, setCity] = useState('Kab. Landak');
   const [phone, setPhone] = useState('');
+  const [cannotDonate, setCannotDonate] = useState(false);
+  const [unavailableReason, setUnavailableReason] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -70,6 +72,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setTurnstileToken('');
       setPassword('');
       setConfirmPassword('');
+      setCannotDonate(false);
+      setUnavailableReason('');
     }
   }, [open, initialMode]);
 
@@ -295,6 +299,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               bloodType,
               city,
               phone,
+              donorAvailable: !cannotDonate,
+              donorUnavailableReason: cannotDonate ? unavailableReason.trim() : '',
               turnstileToken,
             }
           : { email, password, turnstileToken };
@@ -733,6 +739,42 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       className="field-control w-full rounded-xl px-3 py-2 text-sm font-semibold"
                     />
                   </div>
+                </div>
+              )}
+
+              {mode === 'register' && (
+                <div className="surface-inset rounded-2xl p-3.5 space-y-2.5">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cannotDonate}
+                      onChange={(e) => setCannotDonate(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-rose-600 rounded shrink-0"
+                    />
+                    <span className="min-w-0">
+                      <span className="text-xs font-extrabold block">
+                        Nonaktifkan status pendonor (saya saat ini tidak bisa mendonor)
+                      </span>
+                      <span className="text-[11px] block mt-0.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                        Anda tetap bisa menggunakan akun NadiDonor. Status ini dapat diubah kapan saja melalui Panel Pengguna.
+                      </span>
+                    </span>
+                  </label>
+                  {cannotDonate && (
+                    <div>
+                      <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                        Catatan / Alasan (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={140}
+                        value={unavailableReason}
+                        onChange={(e) => setUnavailableReason(e.target.value)}
+                        placeholder="Mis. sedang pemulihan, hamil/menyusui, atau kondisi medis"
+                        className="field-control w-full rounded-xl px-3 py-2 text-xs font-semibold"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -3,6 +3,7 @@ import { AdminPanelView } from './components/AdminPanelView';
 import { AuthModal } from './components/AuthModal';
 import { BursaView } from './components/BursaView';
 import { DaftarView, type BulkDonorItemInput } from './components/DaftarView';
+import { DonasiView } from './components/DonasiView';
 import { HeaderNav } from './components/HeaderNav';
 import { KartuView } from './components/KartuView';
 import {
@@ -18,8 +19,8 @@ import { ToastStack } from './components/ToastStack';
 import { UserPanelView } from './components/UserPanelView';
 import { UtdView } from './components/UtdView';
 import {
+  DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
-  DEFAULT_REQUESTS,
   DEFAULT_SITE_SETTINGS,
   DEFAULT_STOCK_DATA,
   STORAGE_KEYS,
@@ -33,6 +34,7 @@ import type {
   BloodType,
   BookingTicket,
   CardSkin,
+  DonationSettings,
   Donor,
   SiteSettings,
   TabId,
@@ -60,10 +62,13 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<TabId>('bursa');
   const [donors, setDonors] = useState<Donor[]>(DEFAULT_DONORS);
-  const [requests, setRequests] = useState<BloodRequest[]>(DEFAULT_REQUESTS);
+  const [requests, setRequests] = useState<BloodRequest[]>([]);
   const [bookings, setBookings] = useState<BookingTicket[]>([]);
   const [stockData, setStockData] = useState<BloodStockItem[]>(DEFAULT_STOCK_DATA);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
+  const [donationSettings, setDonationSettings] = useState<DonationSettings>(
+    DEFAULT_DONATION_SETTINGS
+  );
   const [selectedDonorId, setSelectedDonorId] = useState<string>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SELECTED_DONOR);
     return saved || DEFAULT_DONORS[0].id;
@@ -128,17 +133,19 @@ export default function App() {
         bookings?: BookingTicket[];
         stockData?: BloodStockItem[];
         siteSettings?: SiteSettings;
+        donationSettings?: DonationSettings;
       };
-      if (Array.isArray(data.donors) && data.donors.length > 0) {
+      if (Array.isArray(data.donors)) {
         setDonors(data.donors);
         setSelectedDonorId((prev) =>
-          data.donors!.some((d) => d.id === prev) ? prev : data.donors![0].id
+          data.donors!.some((d) => d.id === prev) ? prev : data.donors![0]?.id || ''
         );
       }
       if (Array.isArray(data.requests)) setRequests(data.requests);
       if (Array.isArray(data.bookings)) setBookings(data.bookings);
       if (Array.isArray(data.stockData) && data.stockData.length > 0) setStockData(data.stockData);
       if (data.siteSettings) setSiteSettings(data.siteSettings);
+      if (data.donationSettings) setDonationSettings(data.donationSettings);
     } catch {
       // keep fallback state
     }
@@ -164,6 +171,12 @@ export default function App() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { siteSettings?: SiteSettings } | null) => {
         if (d?.siteSettings) setSiteSettings(d.siteSettings);
+      })
+      .catch(() => {});
+    void fetch('/api/donations', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { donationSettings?: DonationSettings } | null) => {
+        if (d?.donationSettings) setDonationSettings(d.donationSettings);
       })
       .catch(() => {});
   }, [refreshAuthConfig, refreshAuthStatus, refreshPlatformData]);
@@ -381,35 +394,62 @@ export default function App() {
   // Handlers: Donors
   const handleRegisterDonor = async (
     payload: Omit<Donor, 'id' | 'registeredAt' | 'donations'>,
-    linkToMyAccount = false
-  ) => {
+    linkToMyAccount = false,
+    duplicateStrategy?: 'keep_existing' | 'replace_existing'
+  ): Promise<{ ok: boolean; conflictDonor?: Donor }> => {
     try {
       const resp = await fetch('/api/donors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ ...payload, linkToMyAccount }),
+        body: JSON.stringify({ ...payload, linkToMyAccount, duplicateStrategy }),
       });
-      const data = (await resp.json()) as { donor?: Donor; user?: AuthUser; error?: string };
-      if (!resp.ok || !data.donor) {
-        showToast('Gagal Mendaftar', data.error || 'Periksa kembali data pendonor.', true);
-        return;
+      const data = (await resp.json().catch(() => ({}))) as {
+        donor?: Donor;
+        user?: AuthUser;
+        code?: string;
+        existingDonor?: Donor;
+        replaced?: boolean;
+        keptExisting?: boolean;
+        error?: string;
+      };
+      if (resp.status === 409 && data.code === 'DUPLICATE_PHONE' && data.existingDonor) {
+        return { ok: false, conflictDonor: data.existingDonor };
       }
-      const newDonor = data.donor;
+      if (!resp.ok || !data.donor) {
+        showToast('Gagal Menyimpan', data.error || 'Periksa kembali data pendonor.', true);
+        return { ok: false };
+      }
+      const savedDonor = data.donor;
       if (data.user) {
         setCurrentUser(data.user);
       } else {
         await refreshAuthStatus();
       }
       await refreshPlatformData();
-      setSelectedDonorId(newDonor.id);
-      showToast(
-        linkToMyAccount ? 'Kartu Digital Diterbitkan' : 'Pendonor Ditambahkan',
-        `${newDonor.name} (${newDonor.id}) siap digunakan.`
-      );
-      switchTab('kartu');
+      setSelectedDonorId(savedDonor.id);
+      if (data.keptExisting) {
+        showToast(
+          'Data Lama Dipertahankan',
+          `Nomor HP tetap menggunakan data tersimpan atas nama ${savedDonor.name} (${savedDonor.id}).`
+        );
+      } else if (data.replaced) {
+        showToast(
+          'Data Pendonor Diperbarui',
+          `Data lama pada nomor HP tersebut diperbarui menjadi ${savedDonor.name} (${savedDonor.bloodType}).`
+        );
+        switchTab('kartu');
+      } else {
+        showToast(
+          linkToMyAccount ? 'Kartu Digital Diterbitkan' : 'Pendonor Ditambahkan',
+          `${savedDonor.name} (${savedDonor.id}) siap digunakan.`
+        );
+        switchTab('kartu');
+      }
+      return { ok: true };
     } catch {
       showToast('Koneksi Bermasalah', 'Gagal mendaftarkan pendonor.', true);
+      return { ok: false };
     }
   };
 
@@ -429,20 +469,26 @@ export default function App() {
           defaultBloodType,
         }),
       });
-      const data = (await resp.json()) as {
+      const data = (await resp.json().catch(() => ({}))) as {
         createdCount?: number;
+        updatedCount?: number;
+        keptExistingCount?: number;
         skippedCount?: number;
         error?: string;
       };
-      if (!resp.ok || !data.createdCount) {
+      const totalHandled =
+        (data.createdCount || 0) + (data.updatedCount || 0) + (data.keptExistingCount || 0);
+      if (!resp.ok || totalHandled === 0) {
         showToast('Gagal Impor Pendonor', data.error || 'Periksa kembali format daftar pendonor.', true);
         return false;
       }
       await refreshPlatformData();
-      showToast(
-        'Impor Pendonor Berhasil',
-        `${data.createdCount} pendonor berhasil ditambahkan ke direktori${data.skippedCount ? ` (${data.skippedCount} baris dilewati)` : ''}.`
-      );
+      const parts: string[] = [];
+      if (data.createdCount) parts.push(`${data.createdCount} baru ditambahkan`);
+      if (data.updatedCount) parts.push(`${data.updatedCount} data lama diperbarui`);
+      if (data.keptExistingCount) parts.push(`${data.keptExistingCount} pertahankan data lama`);
+      if (data.skippedCount) parts.push(`${data.skippedCount} baris dilewati`);
+      showToast('Impor Pendonor Selesai', parts.join(' · ') + '.');
       return true;
     } catch {
       showToast('Koneksi Bermasalah', 'Gagal mengimpor pendonor ke server.', true);
@@ -468,6 +514,9 @@ export default function App() {
           city: updated.city,
           lastDonorDate: updated.lastDonorDate,
           bloodType: updated.bloodType,
+          donorAvailable: updated.donorAvailable !== false,
+          donorUnavailableReason:
+            updated.donorAvailable === false ? updated.donorUnavailableReason || '' : '',
         }),
       });
       const data = (await resp.json()) as { donor?: Donor; error?: string };
@@ -481,6 +530,40 @@ export default function App() {
       showToast('Profil & Kartu Diperbarui', `Data pendonor ${data.donor.name} berhasil disimpan.`);
     } catch {
       showToast('Koneksi Bermasalah', 'Gagal memperbarui pendonor.', true);
+    }
+  };
+
+  const handleToggleDonorAvailability = async (donor: Donor, nextAvailable: boolean) => {
+    if (!currentUser) {
+      showToast('Silakan Masuk', 'Masuk akun terlebih dahulu untuk mengubah status pendonor.', true);
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const resp = await fetch(`/api/donors/${encodeURIComponent(donor.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          donorAvailable: nextAvailable,
+          donorUnavailableReason: nextAvailable ? '' : donor.donorUnavailableReason || '',
+        }),
+      });
+      const data = (await resp.json()) as { donor?: Donor; error?: string };
+      if (!resp.ok || !data.donor) {
+        showToast('Gagal Mengubah Status', data.error || 'Akses ditolak.', true);
+        return;
+      }
+      await refreshPlatformData();
+      await refreshAuthStatus();
+      showToast(
+        nextAvailable ? 'Status Pendonor Diaktifkan' : 'Status Pendonor Dinonaktifkan',
+        nextAvailable
+          ? `${data.donor.name} kembali aktif dan siap mendonor.`
+          : `${data.donor.name} kini ditandai Tidak Bisa Donor.`
+      );
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal mengubah status pendonor.', true);
     }
   };
 
@@ -602,6 +685,8 @@ export default function App() {
       requests,
       bookings,
       stockData,
+      siteSettings,
+      donationSettings,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -613,17 +698,41 @@ export default function App() {
     showToast('Backup Diekspor', 'File JSON cadangan data NadiDonor berhasil diunduh.');
   };
 
-  const handleImportBackup = (jsonText: string) => {
+  const handleImportBackup = async (jsonText: string) => {
     try {
-      const parsed = JSON.parse(jsonText);
-      if (Array.isArray(parsed.donors) && parsed.donors.length > 0) {
-        setDonors(parsed.donors);
-        setSelectedDonorId(parsed.donors[0].id);
+      const parsed = JSON.parse(jsonText) as {
+        donors?: Donor[];
+        requests?: BloodRequest[];
+        bookings?: BookingTicket[];
+        stockData?: BloodStockItem[];
+        siteSettings?: Partial<SiteSettings>;
+      };
+
+      if (currentUser?.role !== 'admin') {
+        showToast(
+          'Khusus Administrator',
+          'Masuk sebagai Admin terlebih dahulu agar pemulihan cadangan tersimpan permanen ke database.',
+          true
+        );
+        return;
       }
-      if (Array.isArray(parsed.requests)) setRequests(parsed.requests);
-      if (Array.isArray(parsed.bookings)) setBookings(parsed.bookings);
-      if (Array.isArray(parsed.stockData)) setStockData(parsed.stockData);
-      showToast('Backup Dipulihkan', 'Pratinjau data NadiDonor dimuat dari file JSON.');
+
+      const resp = await fetch('/api/admin/restore-backup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(parsed),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { restored?: string[]; error?: string };
+      if (!resp.ok) {
+        showToast('Gagal Memulihkan Backup', data.error || 'Format cadangan ditolak server.', true);
+        return;
+      }
+      await refreshPlatformData();
+      showToast(
+        'Backup Tersimpan Permanen',
+        `Berhasil memulihkan ${data.restored?.join(', ') || 'data'} ke database.`
+      );
     } catch {
       showToast('File Tidak Valid', 'Pastikan file JSON adalah hasil ekspor NadiDonor yang sah.', true);
     }
@@ -742,6 +851,7 @@ export default function App() {
             onRecordDonationToday={handleRecordDonationToday}
             onCopyText={copyText}
             onOpenQrVerify={(d) => setQrVerifyDonor(d)}
+            onToggleDonorAvailability={handleToggleDonorAvailability}
             onShowToast={showToast}
           />
         )}
@@ -757,6 +867,17 @@ export default function App() {
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
             onResetDemoData={handleResetDemoData}
+          />
+        )}
+
+        {activeTab === 'donasi' && (
+          <DonasiView
+            currentUser={currentUser}
+            donationSettings={donationSettings}
+            onCopyText={copyText}
+            onOpenAuthModal={openAuthModal}
+            onSwitchTab={switchTab}
+            onShowToast={showToast}
           />
         )}
 
@@ -793,6 +914,8 @@ export default function App() {
             stockData={stockData}
             siteSettings={siteSettings}
             onSiteSettingsUpdated={setSiteSettings}
+            donationSettings={donationSettings}
+            onDonationSettingsUpdated={setDonationSettings}
             onSwitchTab={switchTab}
             onCopyText={copyText}
             onRefreshPlatformData={refreshPlatformData}

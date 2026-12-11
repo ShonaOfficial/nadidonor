@@ -24,9 +24,22 @@ export interface EligibilityStatus {
   label: string;
   nextStr: string;
   daysLeft: number;
+  unavailable?: boolean;
 }
 
-export function calculateEligibility(lastDonorDate?: string): EligibilityStatus {
+export function calculateEligibility(
+  lastDonorDate?: string,
+  donorAvailable?: boolean
+): EligibilityStatus {
+  if (donorAvailable === false) {
+    return {
+      eligible: false,
+      label: 'Tidak Bisa Donor',
+      nextStr: 'Dinonaktifkan oleh pengguna',
+      daysLeft: 999,
+      unavailable: true,
+    };
+  }
   if (!lastDonorDate) {
     return { eligible: true, label: 'Siap Donor', nextStr: 'Sekarang (Siap Donor)', daysLeft: 0 };
   }
@@ -296,22 +309,29 @@ export async function exportDigitalCardPNG(
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(56, 474);
-  ctx.lineTo(W - 56, 474);
+  ctx.moveTo(56, 464);
+  ctx.lineTo(W - 56, 464);
   ctx.stroke();
 
-  const elig = calculateEligibility(donor.lastDonorDate);
+  const elig = calculateEligibility(donor.lastDonorDate, donor.donorAvailable);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
   ctx.font = '700 16px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('TANGGAL TERBIT', 56, 516);
-  ctx.fillText('KOTA DOMISILI', 340, 516);
-  ctx.fillText('STATUS KELAYAKAN', 660, 516);
+  ctx.fillText('TANGGAL TERBIT', 56, 504);
+  ctx.fillText('KOTA DOMISILI', 340, 504);
+  ctx.fillText('STATUS KELAYAKAN', 660, 504);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 24px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(formatDateID(donor.registeredAt), 56, 554);
-  ctx.fillText(donor.city, 340, 554);
-  ctx.fillText(elig.label, 660, 554);
+  ctx.fillText(formatDateID(donor.registeredAt), 56, 540);
+  ctx.fillText(donor.city, 340, 540);
+  ctx.fillText(elig.label, 660, 540);
+
+  // Subtle official digital card credit line
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Kartu Digital Resmi · Dicetak di https://nadidonor.my.id', W / 2, 600);
+  ctx.textAlign = 'left';
 
   const link = document.createElement('a');
   link.download = `Kartu-NadiDonor-${donor.id}.png`;
@@ -368,10 +388,13 @@ export function findCompatibleDonors(targetBlood: BloodType, donors: Donor[]) {
     .filter((d) => compatibleTypes.includes(d.bloodType))
     .map((d) => ({
       donor: d,
-      eligibility: calculateEligibility(d.lastDonorDate),
+      eligibility: calculateEligibility(d.lastDonorDate, d.donorAvailable),
       isExactMatch: d.bloodType === targetBlood,
     }))
     .sort((a, b) => {
+      if (Boolean(a.eligibility.unavailable) !== Boolean(b.eligibility.unavailable)) {
+        return a.eligibility.unavailable ? 1 : -1;
+      }
       if (a.eligibility.eligible !== b.eligibility.eligible) return a.eligibility.eligible ? -1 : 1;
       if (a.isExactMatch !== b.isExactMatch) return a.isExactMatch ? -1 : 1;
       return b.donor.donationCount - a.donor.donationCount;

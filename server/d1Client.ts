@@ -38,29 +38,48 @@ export async function queryD1<T = Record<string, unknown>>(
   }
 
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/d1/database/${cfg.databaseId}/query`;
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${cfg.apiToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ sql, params }),
-  });
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.apiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sql, params }),
+      });
 
-  const payload = (await resp.json().catch(() => null)) as {
-    success?: boolean;
-    errors?: Array<{ message?: string }>;
-    result?: Array<{ success?: boolean; results?: T[] }>;
-  } | null;
+      const payload = (await resp.json().catch(() => null)) as {
+        success?: boolean;
+        errors?: Array<{ message?: string }>;
+        result?: Array<{ success?: boolean; results?: T[] }>;
+      } | null;
 
-  if (!resp.ok || !payload?.success) {
-    const errText =
-      payload?.errors?.map((e) => e.message).filter(Boolean).join('; ') ||
-      `HTTP ${resp.status}`;
-    throw new Error(`Cloudflare D1 error: ${errText}`);
+      if (resp.ok && payload?.success) {
+        return payload.result?.[0]?.results ?? [];
+      }
+
+      const errText =
+        payload?.errors?.map((e) => e.message).filter(Boolean).join('; ') ||
+        `HTTP ${resp.status}`;
+      lastError = new Error(`Cloudflare D1 error: ${errText}`);
+
+      if ((resp.status === 429 || resp.status >= 500) && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+        continue;
+      }
+      throw lastError;
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error('Cloudflare D1 network error');
+      if (attempt < 2 && !lastError.message.startsWith('Cloudflare D1 error:')) {
+        await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+        continue;
+      }
+      throw lastError;
+    }
   }
-
-  return payload.result?.[0]?.results ?? [];
+  throw lastError ?? new Error('Cloudflare D1 query failed');
 }
 
 export async function ensureD1Schema(): Promise<boolean> {

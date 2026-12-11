@@ -3,10 +3,29 @@ import type {
   BloodRequest,
   BloodStockItem,
   BloodType,
+  DonationSettings,
   Donor,
   SiteSettings,
   UtdLocation,
 } from '../types/nadidonor';
+
+export const DEFAULT_DONATION_SETTINGS: DonationSettings = {
+  enabled: true,
+  title: 'Dukung Operasional NadiDonor',
+  subtitle: 'Bersama menjaga jaringan donor darah darurat tetap aktif, gratis, dan cepat diakses 24 jam.',
+  description:
+    'Setiap kontribusi digunakan untuk biaya server, pemeliharaan layanan, notifikasi darurat, serta kegiatan sosial donor darah komunitas.',
+  targetAmount: 0,
+  qrisImageUrl: '',
+  contactWhatsapp: '',
+  contactNote: 'Setelah transfer, Anda dapat meninggalkan doa, ucapan dukungan, atau catatan nominal pada kolom komentar di bawah.',
+  accounts: [],
+  commentsEnabled: true,
+  commentsPerPage: 5,
+  allowAnonymousName: true,
+  showAmountField: true,
+  requireLoginToComment: false,
+};
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTitle: 'NadiDonor - Platform Donor Darah & Kartu Digital Responsif',

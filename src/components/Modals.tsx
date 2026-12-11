@@ -419,7 +419,11 @@ export const CompatibleDonorsModal: React.FC<CompatibleDonorsModalProps> = ({
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                        eligibility.eligible ? 'pill-ok' : 'pill-warn'
+                        eligibility.unavailable
+                          ? 'pill-crit'
+                          : eligibility.eligible
+                            ? 'pill-ok'
+                            : 'pill-warn'
                       }`}
                     >
                       {eligibility.label}
@@ -434,6 +438,11 @@ export const CompatibleDonorsModal: React.FC<CompatibleDonorsModalProps> = ({
                   <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                     {donor.city} · {donor.phone} · {donor.donationCount}x donor
                   </p>
+                  {eligibility.unavailable && donor.donorUnavailableReason && (
+                    <p className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--accent)' }}>
+                      Catatan: {donor.donorUnavailableReason}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -446,10 +455,13 @@ export const CompatibleDonorsModal: React.FC<CompatibleDonorsModalProps> = ({
                   </button>
                   <button
                     type="button"
+                    disabled={Boolean(eligibility.unavailable)}
                     onClick={() => onQuickPledge(request.id, donor)}
-                    className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-cta min-h-[38px]"
+                    className={`px-3 py-2 rounded-xl text-[11px] font-extrabold min-h-[38px] ${
+                      eligibility.unavailable ? 'btn-tactile opacity-50 cursor-not-allowed' : 'btn-cta'
+                    }`}
                   >
-                    Tugaskan (+1)
+                    {eligibility.unavailable ? 'Nonaktif' : 'Tugaskan (+1)'}
                   </button>
                 </div>
               </div>
@@ -471,7 +483,7 @@ interface QrVerifyModalProps {
 
 export const QrVerifyModal: React.FC<QrVerifyModalProps> = ({ donor, onClose }) => {
   if (!donor) return null;
-  const elig = calculateEligibility(donor.lastDonorDate);
+  const elig = calculateEligibility(donor.lastDonorDate, donor.donorAvailable);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end desk:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 desk:p-4">
@@ -568,6 +580,8 @@ export const EditDonorModal: React.FC<EditDonorModalProps> = ({ donor, onClose, 
   const [city, setCity] = useState('');
   const [lastDonorDate, setLastDonorDate] = useState('');
   const [bloodType, setBloodType] = useState<BloodType>('O+');
+  const [donorAvailable, setDonorAvailable] = useState(true);
+  const [donorUnavailableReason, setDonorUnavailableReason] = useState('');
 
   useEffect(() => {
     if (!donor) return;
@@ -577,6 +591,8 @@ export const EditDonorModal: React.FC<EditDonorModalProps> = ({ donor, onClose, 
     setCity(donor.city);
     setLastDonorDate(donor.lastDonorDate || '');
     setBloodType(donor.bloodType);
+    setDonorAvailable(donor.donorAvailable !== false);
+    setDonorUnavailableReason(donor.donorUnavailableReason || '');
   }, [donor]);
 
   if (!donor) return null;
@@ -591,12 +607,14 @@ export const EditDonorModal: React.FC<EditDonorModalProps> = ({ donor, onClose, 
       city: city.trim(),
       lastDonorDate,
       bloodType,
+      donorAvailable,
+      donorUnavailableReason: donorAvailable ? '' : donorUnavailableReason.trim(),
     });
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end desk:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 desk:p-4">
-      <div className="surface-card rounded-t-3xl desk:rounded-3xl w-full desk:max-w-md p-5 sm:p-6">
+      <div className="surface-card rounded-t-3xl desk:rounded-3xl w-full desk:max-w-md p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
         <div className="w-10 h-1 rounded-full bg-slate-400/40 mx-auto mb-3 desk:hidden" />
         <div
           className="flex items-start justify-between gap-3 pb-3 border-b"
@@ -700,6 +718,35 @@ export const EditDonorModal: React.FC<EditDonorModalProps> = ({ donor, onClose, 
               onChange={(e) => setLastDonorDate(e.target.value)}
               className="w-full rounded-xl px-3.5 py-2 text-sm tabular-nums field-control"
             />
+          </div>
+
+          <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!donorAvailable}
+                onChange={(e) => setDonorAvailable(!e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-rose-600 rounded shrink-0"
+              />
+              <span className="min-w-0">
+                <span className="text-xs font-extrabold block">
+                  Nonaktifkan status pendonor (Tidak Bisa Donor)
+                </span>
+                <span className="text-[11px] block mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  Tandai jika pendonor saat ini tidak dapat melakukan donor darah.
+                </span>
+              </span>
+            </label>
+            {!donorAvailable && (
+              <input
+                type="text"
+                maxLength={140}
+                value={donorUnavailableReason}
+                onChange={(e) => setDonorUnavailableReason(e.target.value)}
+                placeholder="Catatan / alasan (opsional)"
+                className="w-full rounded-xl px-3 py-2 text-xs field-control"
+              />
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-2">

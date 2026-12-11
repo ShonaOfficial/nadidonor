@@ -42,13 +42,29 @@ import {
 } from './server/store.ts';
 import {
   BLOOD_TYPES,
+  DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
   DEFAULT_REQUESTS,
   DEFAULT_SITE_SETTINGS,
   DEFAULT_STOCK_DATA,
   UTD_LIST,
 } from './src/constants/nadidonor.ts';
-import type { BloodComponent, BloodType, Donor, SiteSettings, UrgencyLevel } from './src/types/nadidonor.ts';
+import type {
+  BloodComponent,
+  BloodRequest,
+  BloodStockItem,
+  BloodType,
+  BookingTicket,
+  DonationComment,
+  DonationSettings,
+  Donor,
+  SiteSettings,
+  UrgencyLevel,
+} from './src/types/nadidonor.ts';
+import {
+  maskPublicDonationComment,
+  validateAndMergeDonationSettings,
+} from './src/utils/donation.ts';
 
 dotenv.config();
 
@@ -248,6 +264,10 @@ function syncUserToLinkedDonor(store: ReturnType<typeof loadStore>, user: Server
   if (user.bloodType) linked.bloodType = user.bloodType;
   if (user.phone !== undefined) linked.phone = user.phone;
   if (user.avatarUrl !== undefined) linked.avatarUrl = user.avatarUrl;
+  if (typeof user.donorAvailable === 'boolean') linked.donorAvailable = user.donorAvailable;
+  if (user.donorUnavailableReason !== undefined) {
+    linked.donorUnavailableReason = user.donorUnavailableReason;
+  }
 }
 
 function syncDonorToOwnerUser(store: ReturnType<typeof loadStore>, donor: Donor): void {
@@ -261,6 +281,10 @@ function syncDonorToOwnerUser(store: ReturnType<typeof loadStore>, donor: Donor)
   owner.bloodType = donor.bloodType;
   owner.phone = donor.phone;
   if (donor.avatarUrl !== undefined) owner.avatarUrl = donor.avatarUrl;
+  if (typeof donor.donorAvailable === 'boolean') owner.donorAvailable = donor.donorAvailable;
+  if (donor.donorUnavailableReason !== undefined) {
+    owner.donorUnavailableReason = donor.donorUnavailableReason;
+  }
   owner.updatedAt = new Date().toISOString();
 }
 
@@ -649,6 +673,8 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
     bloodType?: unknown;
     city?: unknown;
     phone?: unknown;
+    donorAvailable?: unknown;
+    donorUnavailableReason?: unknown;
     turnstileToken?: unknown;
   };
 
@@ -723,6 +749,11 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
     bloodType,
     city: typeof body.city === 'string' && body.city.trim() ? body.city.trim().slice(0, 80) : 'Kab. Landak',
     phone: typeof body.phone === 'string' ? body.phone.trim().slice(0, 24) : '',
+    donorAvailable: typeof body.donorAvailable === 'boolean' ? body.donorAvailable : true,
+    donorUnavailableReason:
+      typeof body.donorUnavailableReason === 'string'
+        ? body.donorUnavailableReason.trim().slice(0, 160)
+        : '',
     turnstileVerified: Boolean(process.env['CLOUDFLARE_TURNSTILE_SECRET_KEY']),
     createdAt: now,
     updatedAt: now,
@@ -1077,6 +1108,8 @@ app.patch('/api/user/profile', requireOriginForMutation, requireAuth, (req, res)
     phone?: unknown;
     city?: unknown;
     bloodType?: unknown;
+    donorAvailable?: unknown;
+    donorUnavailableReason?: unknown;
   };
 
   const store = loadStore();
@@ -1118,10 +1151,22 @@ app.patch('/api/user/profile', requireOriginForMutation, requireAuth, (req, res)
   ) {
     user.bloodType = body.bloodType as BloodType;
   }
+  if (typeof body.donorAvailable === 'boolean') {
+    user.donorAvailable = body.donorAvailable;
+  }
+  if (typeof body.donorUnavailableReason === 'string') {
+    user.donorUnavailableReason = body.donorUnavailableReason.trim().slice(0, 160);
+  }
 
   user.updatedAt = new Date().toISOString();
   syncUserToLinkedDonor(store, user);
-  appendAuditLog(store, user.id, user.name, 'PROFILE_UPDATE', 'Memperbarui profil & Kartu Pendonor Digital');
+  appendAuditLog(
+    store,
+    user.id,
+    user.name,
+    'PROFILE_UPDATE',
+    `Memperbarui profil & status donor (${user.donorAvailable === false ? 'Nonaktif / Tidak Bisa Donor' : 'Aktif'})`
+  );
   saveStore(store);
   res.json({ user: toPublicUser(user) });
 });
@@ -1195,8 +1240,16 @@ app.get('/api/data', (req, res) => {
 
   const safeDonors = store.donors.map((d) => {
     const owner = store.users.find((u) => u.linkedDonorId === d.id || u.id === d.ownerUserId);
+    const resolvedAvailable =
+      typeof d.donorAvailable === 'boolean'
+        ? d.donorAvailable
+        : owner
+          ? owner.donorAvailable !== false
+          : true;
     return {
       ...d,
+      donorAvailable: resolvedAvailable,
+      donorUnavailableReason: d.donorUnavailableReason || owner?.donorUnavailableReason || '',
       avatarUrl: d.avatarUrl || owner?.avatarUrl || '',
       ownerUserId: d.ownerUserId || owner?.id,
       nik: isAdmin ? d.nik : d.nik ? `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}` : '',
@@ -1209,8 +1262,17 @@ app.get('/api/data', (req, res) => {
     bookings: store.bookings,
     stockData: store.stockData,
     siteSettings: store.siteSettings || DEFAULT_SITE_SETTINGS,
+    donationSettings: store.donationSettings || DEFAULT_DONATION_SETTINGS,
   });
 });
+
+function canonicalPhoneKey(raw?: string | null): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 6) return '';
+  if (digits.startsWith('62') && digits.length >= 9) return `0${digits.slice(2)}`;
+  if (digits.startsWith('8') && digits.length >= 9) return `0${digits}`;
+  return digits;
+}
 
 app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
@@ -1224,8 +1286,11 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
     phone: string;
     city: string;
     lastDonorDate: string;
+    donorAvailable: boolean;
+    donorUnavailableReason: string;
     manualByAdmin: boolean;
     linkToMyAccount: boolean;
+    duplicateStrategy: 'keep_existing' | 'replace_existing';
   }>;
 
   const store = loadStore();
@@ -1249,8 +1314,8 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
 
   const cleanName = typeof b.name === 'string' ? b.name.trim().slice(0, 100) : '';
   const cleanPhone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 24) : '';
-  const phoneDigits = cleanPhone.replace(/\D/g, '');
-  if (cleanName.length < 2 || phoneDigits.length < 6) {
+  const phoneKey = canonicalPhoneKey(cleanPhone);
+  if (cleanName.length < 2 || !phoneKey) {
     res.status(400).json({ error: 'Nama pendonor (min. 2 huruf) dan nomor HP aktif wajib diisi.' });
     return;
   }
@@ -1274,8 +1339,99 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
     return;
   }
 
+  const finalBlood: BloodType = BLOOD_TYPES.includes(b.bloodType as BloodType)
+    ? (b.bloodType as BloodType)
+    : 'O+';
+  const finalCity = (typeof b.city === 'string' && b.city.trim() ? b.city.trim() : 'Kab. Landak').slice(
+    0,
+    80
+  );
+
+  // Duplicate phone check (prevents any phone collision)
+  const existingByPhone = store.donors.find((d) => canonicalPhoneKey(d.phone) === phoneKey);
+  if (existingByPhone) {
+    if (b.duplicateStrategy === 'keep_existing') {
+      res.status(200).json({
+        donor: existingByPhone,
+        user: ownerRecord ? toPublicUser(ownerRecord) : undefined,
+        keptExisting: true,
+        replaced: false,
+      });
+      return;
+    }
+
+    if (b.duplicateStrategy === 'replace_existing') {
+      const ownedByAnotherUser =
+        Boolean(existingByPhone.ownerUserId) && existingByPhone.ownerUserId !== currentUser.id;
+      if (ownedByAnotherUser && currentUser.role !== 'admin') {
+        res.status(403).json({
+          error: `Nomor HP ini tertaut pada Kartu Pribadi akun lain (${existingByPhone.name}). Hanya pemilik akun atau Admin yang dapat mengganti datanya.`,
+        });
+        return;
+      }
+
+      existingByPhone.name = cleanName;
+      existingByPhone.bloodType = finalBlood;
+      existingByPhone.phone = cleanPhone;
+      existingByPhone.city = finalCity;
+      if (cleanNik) existingByPhone.nik = cleanNik;
+      if (typeof b.dob === 'string' && b.dob.trim()) existingByPhone.dob = b.dob.trim();
+      if (b.gender === 'Perempuan' || b.gender === 'Laki-laki') existingByPhone.gender = b.gender;
+      if (finalWeight > 0) existingByPhone.weight = finalWeight;
+      if (normalizedLastDate) existingByPhone.lastDonorDate = normalizedLastDate;
+      if (typeof b.donorAvailable === 'boolean') existingByPhone.donorAvailable = b.donorAvailable;
+      if (typeof b.donorUnavailableReason === 'string') {
+        existingByPhone.donorUnavailableReason = b.donorUnavailableReason.trim().slice(0, 160);
+      }
+
+      if (wantsPersonalLink && ownerRecord && !existingByPhone.ownerUserId) {
+        existingByPhone.ownerUserId = currentUser.id;
+        existingByPhone.avatarUrl = existingByPhone.avatarUrl || currentUser.avatarUrl || '';
+        ownerRecord.linkedDonorId = existingByPhone.id;
+      }
+      syncDonorToOwnerUser(store, existingByPhone);
+      appendAuditLog(
+        store,
+        currentUser.id,
+        currentUser.name,
+        'DONOR_DUPLICATE_REPLACE',
+        `Memperbarui data pendonor ${existingByPhone.id} karena nomor HP sama (${cleanPhone})`
+      );
+      saveStore(store);
+      res.status(200).json({
+        donor: existingByPhone,
+        user: ownerRecord ? toPublicUser(ownerRecord) : undefined,
+        replaced: true,
+        keptExisting: false,
+      });
+      return;
+    }
+
+    res.status(409).json({
+      code: 'DUPLICATE_PHONE',
+      error: `Nomor HP ${cleanPhone} sudah terdaftar atas nama ${existingByPhone.name} (${existingByPhone.bloodType}). Pilih data mana yang ingin disimpan.`,
+      existingDonor: {
+        ...existingByPhone,
+        nik: currentUser.role === 'admin' ? existingByPhone.nik : '',
+      },
+    });
+    return;
+  }
+
   const todayStr = new Date().toISOString().split('T')[0];
   const donorId = `ND-2026-${Math.floor(1000 + Math.random() * 9000)}-${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
+  const resolvedDonorAvailable =
+    typeof b.donorAvailable === 'boolean'
+      ? b.donorAvailable
+      : wantsPersonalLink && ownerRecord
+        ? ownerRecord.donorAvailable !== false
+        : true;
+  const resolvedUnavailableReason =
+    typeof b.donorUnavailableReason === 'string'
+      ? b.donorUnavailableReason.trim().slice(0, 160)
+      : wantsPersonalLink && ownerRecord
+        ? ownerRecord.donorUnavailableReason || ''
+        : '';
   const newDonor: Donor = {
     id: donorId,
     name: cleanName,
@@ -1283,21 +1439,23 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
     dob: typeof b.dob === 'string' ? b.dob.trim() : '',
     gender: b.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
     weight: finalWeight,
-    bloodType: BLOOD_TYPES.includes(b.bloodType as BloodType) ? (b.bloodType as BloodType) : 'O+',
+    bloodType: finalBlood,
     phone: cleanPhone,
-    city: (typeof b.city === 'string' && b.city.trim() ? b.city.trim() : 'Kab. Landak').slice(0, 80),
+    city: finalCity,
     lastDonorDate: normalizedLastDate || '',
     donationCount: normalizedLastDate ? 1 : 0,
     registeredAt: todayStr,
     avatarUrl: wantsPersonalLink ? currentUser.avatarUrl || '' : '',
     ownerUserId: wantsPersonalLink ? currentUser.id : undefined,
     createdByUserId: currentUser.id,
+    donorAvailable: resolvedDonorAvailable,
+    donorUnavailableReason: resolvedUnavailableReason,
     donations: normalizedLastDate
       ? [
           {
             id: `DON-${Date.now()}`,
             date: normalizedLastDate,
-            location: (b.city || 'Kab. Landak').trim(),
+            location: finalCity,
             component: 'Whole Blood',
             bags: 1,
             note: 'Riwayat donasi sebelum registrasi digital',
@@ -1340,6 +1498,7 @@ app.post('/api/donors/bulk', requireOriginForMutation, requireAuth, (req, res) =
       city?: unknown;
       bloodType?: unknown;
       gender?: unknown;
+      conflictAction?: 'keep_existing' | 'replace_existing';
     }>;
     defaultCity?: unknown;
     defaultBloodType?: unknown;
@@ -1365,13 +1524,23 @@ app.post('/api/donors/bulk', requireOriginForMutation, requireAuth, (req, res) =
 
   const store = loadStore();
   const todayStr = new Date().toISOString().split('T')[0];
+  const existingByPhone = new Map<string, Donor>();
+  for (const d of store.donors) {
+    const k = canonicalPhoneKey(d.phone);
+    if (k && !existingByPhone.has(k)) existingByPhone.set(k, d);
+  }
+
   const created: Donor[] = [];
+  const createdByPhone = new Map<string, Donor>();
+  let updatedCount = 0;
+  let keptExistingCount = 0;
   let skippedCount = 0;
 
   for (const row of body.donors) {
     const cleanName = typeof row?.name === 'string' ? row.name.trim().slice(0, 100) : '';
     const cleanPhone = typeof row?.phone === 'string' ? row.phone.trim().slice(0, 24) : '';
-    if (cleanName.length < 2 || cleanPhone.replace(/\D/g, '').length < 6) {
+    const phoneKey = canonicalPhoneKey(cleanPhone);
+    if (cleanName.length < 2 || !phoneKey) {
       skippedCount++;
       continue;
     }
@@ -1383,6 +1552,36 @@ app.post('/api/donors/bulk', requireOriginForMutation, requireAuth, (req, res) =
       typeof row?.bloodType === 'string' && BLOOD_TYPES.includes(row.bloodType as BloodType)
         ? (row.bloodType as BloodType)
         : defaultBloodType;
+    const action = row?.conflictAction === 'replace_existing' ? 'replace_existing' : 'keep_existing';
+
+    const existing = existingByPhone.get(phoneKey);
+    if (existing) {
+      const ownedByAnother = Boolean(existing.ownerUserId) && existing.ownerUserId !== currentUser.id;
+      if (action === 'replace_existing' && (!ownedByAnother || currentUser.role === 'admin')) {
+        existing.name = cleanName;
+        existing.phone = cleanPhone;
+        existing.city = cleanCity;
+        existing.bloodType = rowBlood;
+        syncDonorToOwnerUser(store, existing);
+        updatedCount++;
+      } else {
+        keptExistingCount++;
+      }
+      continue;
+    }
+
+    const inBatch = createdByPhone.get(phoneKey);
+    if (inBatch) {
+      if (action === 'replace_existing') {
+        inBatch.name = cleanName;
+        inBatch.phone = cleanPhone;
+        inBatch.city = cleanCity;
+        inBatch.bloodType = rowBlood;
+      } else {
+        keptExistingCount++;
+      }
+      continue;
+    }
 
     const newDonor: Donor = {
       id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
@@ -1402,24 +1601,29 @@ app.post('/api/donors/bulk', requireOriginForMutation, requireAuth, (req, res) =
       donations: [],
     };
     created.push(newDonor);
+    createdByPhone.set(phoneKey, newDonor);
   }
 
-  if (created.length === 0) {
+  if (created.length === 0 && updatedCount === 0 && keptExistingCount === 0) {
     res.status(400).json({ error: 'Tidak ada baris valid (wajib ada Nama dan Nomor HP aktif).' });
     return;
   }
 
-  store.donors = [...created, ...store.donors];
+  if (created.length > 0) {
+    store.donors = [...created, ...store.donors];
+  }
   appendAuditLog(
     store,
     currentUser.id,
     currentUser.name,
     'DONOR_BULK_IMPORT',
-    `Mengimpor ${created.length} pendonor ke direktori (dilewati: ${skippedCount})`
+    `Impor pendonor: +${created.length} baru, ${updatedCount} diperbarui, ${keptExistingCount} pertahankan lama, ${skippedCount} dilewati`
   );
   saveStore(store);
   res.status(201).json({
     createdCount: created.length,
+    updatedCount,
+    keptExistingCount,
     skippedCount,
     donors: created,
   });
@@ -1445,6 +1649,8 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
     city: string;
     lastDonorDate: string;
     bloodType: BloodType;
+    donorAvailable: boolean;
+    donorUnavailableReason: string;
     recordDonationToday: boolean;
     recordDonation: boolean;
     donationDate: string;
@@ -1475,12 +1681,31 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
       res.status(403).json({ error: 'Hanya pemilik kartu, pembuat data, atau Admin yang dapat mengubah data ini.' });
       return;
     }
+    if (typeof b.phone === 'string') {
+      const nextPhone = b.phone.trim().slice(0, 24);
+      const nextPhoneKey = canonicalPhoneKey(nextPhone);
+      if (nextPhoneKey) {
+        const conflict = store.donors.find(
+          (other) => other.id !== donor.id && canonicalPhoneKey(other.phone) === nextPhoneKey
+        );
+        if (conflict) {
+          res.status(409).json({
+            error: `Nomor HP ${nextPhone} sudah digunakan oleh pendonor lain (${conflict.name}).`,
+          });
+          return;
+        }
+      }
+      donor.phone = nextPhone;
+    }
     if (typeof b.name === 'string' && b.name.trim()) donor.name = b.name.trim().slice(0, 100);
     if (typeof b.weight === 'number' && b.weight >= 0) donor.weight = b.weight;
-    if (typeof b.phone === 'string') donor.phone = b.phone.trim().slice(0, 24);
     if (typeof b.city === 'string' && b.city.trim()) donor.city = b.city.trim().slice(0, 80);
     if (typeof b.lastDonorDate === 'string') donor.lastDonorDate = b.lastDonorDate;
     if (b.bloodType && BLOOD_TYPES.includes(b.bloodType)) donor.bloodType = b.bloodType;
+    if (typeof b.donorAvailable === 'boolean') donor.donorAvailable = b.donorAvailable;
+    if (typeof b.donorUnavailableReason === 'string') {
+      donor.donorUnavailableReason = b.donorUnavailableReason.trim().slice(0, 160);
+    }
     syncDonorToOwnerUser(store, donor);
   }
 
@@ -1944,6 +2169,177 @@ app.patch('/api/admin/site-settings', requireOriginForMutation, requireAdmin, (r
   res.json({ siteSettings: store.siteSettings });
 });
 
+app.get('/api/donations', (_req, res) => {
+  const store = loadStore();
+  const donationSettings = store.donationSettings || DEFAULT_DONATION_SETTINGS;
+  const comments = Array.isArray(store.donationComments) ? store.donationComments : [];
+  const totalAmount = comments.reduce((sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0), 0);
+  res.json({
+    donationSettings,
+    totalComments: comments.length,
+    totalAmount,
+  });
+});
+
+app.get('/api/donations/comments', (req, res) => {
+  const store = loadStore();
+  const settings = store.donationSettings || DEFAULT_DONATION_SETTINGS;
+  const comments = Array.isArray(store.donationComments) ? store.donationComments : [];
+  const defaultLimit = Math.max(1, Math.min(50, Number(settings.commentsPerPage) || 5));
+  const rawOffset = Number(req.query['offset'] ?? 0);
+  const rawLimit = Number(req.query['limit'] ?? defaultLimit);
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+  const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, Math.floor(rawLimit)) : defaultLimit;
+  const slice = comments.slice(offset, offset + limit).map(maskPublicDonationComment);
+  const totalAmount = comments.reduce((sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0), 0);
+  res.json({
+    comments: slice,
+    total: comments.length,
+    hasMore: offset + slice.length < comments.length,
+    pageSize: defaultLimit,
+    totalAmount,
+  });
+});
+
+app.post('/api/donations/comments', requireOriginForMutation, (req, res) => {
+  const store = loadStore();
+  const settings = store.donationSettings || DEFAULT_DONATION_SETTINGS;
+  if (!settings.enabled) {
+    res.status(403).json({ error: 'Halaman donasi sedang dinonaktifkan oleh Administrator.' });
+    return;
+  }
+  if (!settings.commentsEnabled) {
+    res.status(403).json({ error: 'Kolom komentar donasi sedang dinonaktifkan oleh Administrator.' });
+    return;
+  }
+  const currentUser = getAuthenticatedUser(req);
+  if (settings.requireLoginToComment && !currentUser) {
+    res.status(401).json({ error: 'Silakan masuk akun terlebih dahulu untuk menulis komentar donasi.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    authorName?: unknown;
+    hideName?: unknown;
+    amount?: unknown;
+    message?: unknown;
+  };
+
+  const wantsHideName = settings.allowAnonymousName && Boolean(body.hideName);
+  const rawAuthor =
+    typeof body.authorName === 'string' && body.authorName.trim()
+      ? body.authorName.trim().slice(0, 80)
+      : currentUser?.name || '';
+  if (!wantsHideName && rawAuthor.length < 2) {
+    res.status(400).json({ error: 'Nama pengirim minimal 2 karakter atau centang sembunyikan nama.' });
+    return;
+  }
+
+  const rawMessage = typeof body.message === 'string' ? body.message.trim().slice(0, 600) : '';
+  if (rawMessage.length < 2) {
+    res.status(400).json({ error: 'Komentar atau doa dukungan minimal 2 karakter.' });
+    return;
+  }
+
+  let numericAmount = 0;
+  if (settings.showAmountField && body.amount !== undefined && body.amount !== null && body.amount !== '') {
+    const amountStr = String(body.amount).trim();
+    if (!/^\d+$/.test(amountStr)) {
+      res.status(400).json({ error: 'Jumlah donasi hanya boleh berisi angka tanpa huruf atau simbol.' });
+      return;
+    }
+    numericAmount = Math.min(1_000_000_000_000, Number(amountStr));
+  }
+
+  const comment: DonationComment = {
+    id: `DCM-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    authorName: rawAuthor || 'Anonim',
+    displayName: wantsHideName ? 'Hamba Allah (Anonim)' : rawAuthor,
+    hideName: wantsHideName,
+    amount: numericAmount,
+    message: rawMessage,
+    userId: currentUser?.id,
+    createdAt: new Date().toISOString(),
+  };
+
+  store.donationComments = [comment, ...(store.donationComments || [])].slice(0, 1000);
+  appendAuditLog(
+    store,
+    currentUser?.id || 'GUEST',
+    currentUser?.name || comment.displayName,
+    'DONATION_COMMENT_CREATE',
+    `Komentar donasi baru (${comment.hideName ? 'Anonim' : comment.displayName}${numericAmount > 0 ? ` · Rp ${numericAmount.toLocaleString('id-ID')}` : ''})`
+  );
+  saveStore(store);
+
+  const totalAmount = store.donationComments.reduce(
+    (sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0),
+    0
+  );
+  res.status(201).json({
+    comment: maskPublicDonationComment(comment),
+    total: store.donationComments.length,
+    totalAmount,
+  });
+});
+
+app.patch('/api/admin/donation-settings', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  const body = (req.body || {}) as Partial<Record<keyof DonationSettings, unknown>>;
+  const { settings, error } = validateAndMergeDonationSettings(store.donationSettings, body);
+  if (error || !settings) {
+    res.status(400).json({ error: error || 'Pengaturan donasi tidak valid.' });
+    return;
+  }
+  store.donationSettings = settings;
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'ADMIN_DONATION_SETTINGS_UPDATE',
+    `Memperbarui pengaturan donasi (${settings.accounts.length} rekening, ${settings.commentsPerPage} komentar/muat, komentar ${settings.commentsEnabled ? 'aktif' : 'nonaktif'})`
+  );
+  saveStore(store);
+  res.json({ donationSettings: store.donationSettings });
+});
+
+app.get('/api/admin/donations/comments', requireAdmin, (_req, res) => {
+  const store = loadStore();
+  const comments = Array.isArray(store.donationComments) ? store.donationComments : [];
+  const totalAmount = comments.reduce((sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0), 0);
+  res.json({
+    comments,
+    total: comments.length,
+    totalAmount,
+  });
+});
+
+app.delete('/api/admin/donations/comments/:id', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const commentId = req.params['id'];
+  const store = loadStore();
+  const before = (store.donationComments || []).length;
+  store.donationComments = (store.donationComments || []).filter((c) => c.id !== commentId);
+  if (store.donationComments.length === before) {
+    res.status(404).json({ error: 'Komentar tidak ditemukan.' });
+    return;
+  }
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'ADMIN_DONATION_COMMENT_DELETE',
+    `Menghapus komentar donasi ${commentId}`
+  );
+  saveStore(store);
+  const totalAmount = store.donationComments.reduce(
+    (sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0),
+    0
+  );
+  res.json({ ok: true, total: store.donationComments.length, totalAmount });
+});
+
 app.post('/api/admin/clear-demo-requests', requireOriginForMutation, requireAdmin, (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const mode = (req.body as { mode?: string } | undefined)?.mode === 'all' ? 'all' : 'demo_only';
@@ -1967,6 +2363,83 @@ app.post('/api/admin/clear-demo-requests', requireOriginForMutation, requireAdmi
   );
   saveStore(store);
   res.json({ ok: true, removedCount, requests: store.requests });
+});
+
+app.get('/api/admin/export-backup', requireAdmin, (_req, res) => {
+  const store = loadStore();
+  res.json({
+    exportedAt: new Date().toISOString(),
+    app: 'NadiDonor',
+    donors: store.donors,
+    requests: store.requests,
+    bookings: store.bookings,
+    stockData: store.stockData,
+    siteSettings: store.siteSettings,
+    donationSettings: store.donationSettings,
+    donationComments: store.donationComments,
+  });
+});
+
+app.post('/api/admin/restore-backup', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const body = (req.body || {}) as {
+    donors?: Donor[];
+    requests?: BloodRequest[];
+    bookings?: BookingTicket[];
+    stockData?: BloodStockItem[];
+    siteSettings?: Partial<SiteSettings>;
+    donationSettings?: Partial<DonationSettings>;
+    donationComments?: DonationComment[];
+  };
+  const store = loadStore();
+  const restored: string[] = [];
+  if (Array.isArray(body.donors)) {
+    store.donors = body.donors;
+    restored.push(`pendonor (${body.donors.length})`);
+  }
+  if (Array.isArray(body.requests)) {
+    store.requests = body.requests;
+    restored.push(`permintaan (${body.requests.length})`);
+  }
+  if (Array.isArray(body.bookings)) {
+    store.bookings = body.bookings;
+    restored.push(`booking (${body.bookings.length})`);
+  }
+  if (Array.isArray(body.stockData) && body.stockData.length > 0) {
+    store.stockData = body.stockData;
+    restored.push(`stok (${body.stockData.length})`);
+  }
+  if (body.siteSettings && typeof body.siteSettings === 'object') {
+    const validated = validateAndMergeSiteSettings(store.siteSettings, body.siteSettings);
+    if (validated.settings) {
+      store.siteSettings = validated.settings;
+      restored.push('pengaturan situs');
+    }
+  }
+  if (body.donationSettings && typeof body.donationSettings === 'object') {
+    const validated = validateAndMergeDonationSettings(store.donationSettings, body.donationSettings);
+    if (validated.settings) {
+      store.donationSettings = validated.settings;
+      restored.push('pengaturan donasi');
+    }
+  }
+  if (Array.isArray(body.donationComments)) {
+    store.donationComments = body.donationComments;
+    restored.push(`komentar donasi (${body.donationComments.length})`);
+  }
+  if (restored.length === 0) {
+    res.status(400).json({ error: 'Tidak ada data cadangan yang valid di dalam file JSON.' });
+    return;
+  }
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'ADMIN_RESTORE_BACKUP',
+    `Memulihkan cadangan ke database: ${restored.join(', ')}`
+  );
+  saveStore(store);
+  res.json({ ok: true, restored });
 });
 
 app.post('/api/admin/reset-demo', requireOriginForMutation, requireAdmin, (req, res) => {

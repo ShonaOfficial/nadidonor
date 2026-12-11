@@ -1,5 +1,6 @@
 import {
   BLOOD_TYPES,
+  DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
   DEFAULT_REQUESTS,
   DEFAULT_SITE_SETTINGS,
@@ -12,10 +13,17 @@ import type {
   BloodStockItem,
   BloodType,
   BookingTicket,
+  DonationComment,
+  DonationSettings,
   Donor,
   SiteSettings,
   UrgencyLevel,
+  UserDonorPreference,
 } from '../src/types/nadidonor';
+import {
+  maskPublicDonationComment,
+  validateAndMergeDonationSettings,
+} from '../src/utils/donation';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -68,6 +76,8 @@ interface WorkerUser {
   phone?: string;
   city?: string;
   linkedDonorId?: string;
+  donorAvailable?: boolean;
+  donorUnavailableReason?: string;
   googleLinked?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -325,27 +335,47 @@ async function queryD1<T = Record<string, unknown>>(
   }
 
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${acct}/d1/database/${dbId}/query`;
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${tok}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ sql, params }),
-  });
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tok}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sql, params }),
+      });
 
-  const payload = (await resp.json().catch(() => null)) as {
-    success?: boolean;
-    errors?: Array<{ message?: string }>;
-    result?: Array<{ results?: T[] }>;
-  } | null;
+      const payload = (await resp.json().catch(() => null)) as {
+        success?: boolean;
+        errors?: Array<{ message?: string }>;
+        result?: Array<{ results?: T[] }>;
+      } | null;
 
-  if (!resp.ok || !payload?.success) {
-    const msg =
-      payload?.errors?.map((e) => e.message).filter(Boolean).join('; ') || `HTTP ${resp.status}`;
-    throw new Error(`Cloudflare D1 error: ${msg}`);
+      if (resp.ok && payload?.success) {
+        return payload.result?.[0]?.results ?? [];
+      }
+
+      const msg =
+        payload?.errors?.map((e) => e.message).filter(Boolean).join('; ') || `HTTP ${resp.status}`;
+      lastError = new Error(`Cloudflare D1 error: ${msg}`);
+
+      if ((resp.status === 429 || resp.status >= 500) && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+        continue;
+      }
+      throw lastError;
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error('Cloudflare D1 network error');
+      if (attempt < 2 && !lastError.message.startsWith('Cloudflare D1 error:')) {
+        await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+        continue;
+      }
+      throw lastError;
+    }
   }
-  return payload.result?.[0]?.results ?? [];
+  throw lastError ?? new Error('Cloudflare D1 query failed');
 }
 
 async function ensureD1Schema(env: PagesEnv): Promise<void> {
@@ -728,32 +758,61 @@ function toPublicUser(u: WorkerUser) {
   const { passwordHash, ...rest } = u;
   return {
     ...rest,
+    donorAvailable: u.donorAvailable !== false,
+    donorUnavailableReason: u.donorUnavailableReason || '',
     googleLinked: Boolean(u.googleLinked || u.provider === 'google' || passwordHash),
     hasPassword: Boolean(passwordHash),
   };
 }
 
+function applyDonorPrefToUser(
+  user: WorkerUser,
+  prefs: Record<string, UserDonorPreference>
+): WorkerUser {
+  const pref = prefs[user.id];
+  if (!pref) {
+    return {
+      ...user,
+      donorAvailable: typeof user.donorAvailable === 'boolean' ? user.donorAvailable : true,
+      donorUnavailableReason: user.donorUnavailableReason || '',
+    };
+  }
+  return {
+    ...user,
+    donorAvailable: pref.donorAvailable !== false,
+    donorUnavailableReason: pref.donorUnavailableReason || '',
+  };
+}
+
 async function listUsers(env: PagesEnv): Promise<WorkerUser[]> {
+  const prefs = await getCollection<Record<string, UserDonorPreference>>(env, 'userDonorPrefs', {});
   if (!hasD1Config(env)) {
-    return Array.from(memUsers.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return Array.from(memUsers.values())
+      .map((u) => applyDonorPrefToUser(u, prefs))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
   await ensureD1Schema(env);
   const rows = await queryD1(env, 'SELECT * FROM users ORDER BY created_at DESC');
-  return rows.map(mapUserRow);
+  return rows.map((r) => applyDonorPrefToUser(mapUserRow(r), prefs));
 }
 
 async function getUserById(env: PagesEnv, id: string): Promise<WorkerUser | null> {
-  if (!hasD1Config(env)) return memUsers.get(id) ?? null;
+  const prefs = await getCollection<Record<string, UserDonorPreference>>(env, 'userDonorPrefs', {});
+  if (!hasD1Config(env)) {
+    const u = memUsers.get(id);
+    return u ? applyDonorPrefToUser(u, prefs) : null;
+  }
   await ensureD1Schema(env);
   const rows = await queryD1(env, 'SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
-  return rows[0] ? mapUserRow(rows[0]) : null;
+  return rows[0] ? applyDonorPrefToUser(mapUserRow(rows[0]), prefs) : null;
 }
 
 async function getUserByEmail(env: PagesEnv, email: string): Promise<WorkerUser | null> {
+  const prefs = await getCollection<Record<string, UserDonorPreference>>(env, 'userDonorPrefs', {});
   const lower = email.trim().toLowerCase();
   if (!hasD1Config(env)) {
     for (const u of memUsers.values()) {
-      if (u.email.toLowerCase() === lower) return u;
+      if (u.email.toLowerCase() === lower) return applyDonorPrefToUser(u, prefs);
     }
     return null;
   }
@@ -761,10 +820,17 @@ async function getUserByEmail(env: PagesEnv, email: string): Promise<WorkerUser 
   const rows = await queryD1(env, 'SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1', [
     email,
   ]);
-  return rows[0] ? mapUserRow(rows[0]) : null;
+  return rows[0] ? applyDonorPrefToUser(mapUserRow(rows[0]), prefs) : null;
 }
 
 async function upsertUser(env: PagesEnv, user: WorkerUser): Promise<void> {
+  const prefs = await getCollection<Record<string, UserDonorPreference>>(env, 'userDonorPrefs', {});
+  prefs[user.id] = {
+    donorAvailable: user.donorAvailable !== false,
+    donorUnavailableReason: user.donorUnavailableReason || '',
+  };
+  await saveCollection(env, 'userDonorPrefs', prefs);
+
   if (!hasD1Config(env)) {
     memUsers.set(user.id, { ...user });
     return;
@@ -834,7 +900,25 @@ async function getCollection<T>(env: PagesEnv, key: string, fallback: T): Promis
   );
   if (!rows[0]) {
     const initial = structuredClone(fallback);
-    await saveCollection(env, key, initial);
+    // Use INSERT OR IGNORE so concurrent cold-starts after deploy can NEVER overwrite existing D1 data
+    await queryD1(
+      env,
+      `INSERT OR IGNORE INTO app_collections (collection_key, json_data, updated_at)
+       VALUES (?, ?, ?)`,
+      [key, JSON.stringify(initial), new Date().toISOString()]
+    );
+    const verifyRows = await queryD1<{ json_data: string }>(
+      env,
+      'SELECT json_data FROM app_collections WHERE collection_key = ? LIMIT 1',
+      [key]
+    );
+    if (verifyRows[0]) {
+      try {
+        return JSON.parse(verifyRows[0].json_data) as T;
+      } catch {
+        return initial;
+      }
+    }
     return initial;
   }
   try {
@@ -1443,6 +1527,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             ? body['city'].trim().slice(0, 80)
             : 'Kab. Landak',
         phone: typeof body['phone'] === 'string' ? body['phone'].trim().slice(0, 24) : '',
+        donorAvailable: typeof body['donorAvailable'] === 'boolean' ? body['donorAvailable'] : true,
+        donorUnavailableReason:
+          typeof body['donorUnavailableReason'] === 'string'
+            ? body['donorUnavailableReason'].trim().slice(0, 160)
+            : '',
         createdAt: now,
         updatedAt: now,
         lastLoginAt: now,
@@ -1879,6 +1968,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       ) {
         currentUser.bloodType = body['bloodType'] as BloodType;
       }
+      if (typeof body['donorAvailable'] === 'boolean') {
+        currentUser.donorAvailable = body['donorAvailable'];
+      }
+      if (typeof body['donorUnavailableReason'] === 'string') {
+        currentUser.donorUnavailableReason = body['donorUnavailableReason'].trim().slice(0, 160);
+      }
 
       currentUser.updatedAt = new Date().toISOString();
       await upsertUser(env, currentUser);
@@ -1895,6 +1990,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         if (currentUser.bloodType) linked.bloodType = currentUser.bloodType;
         if (currentUser.phone !== undefined) linked.phone = currentUser.phone;
         if (currentUser.avatarUrl !== undefined) linked.avatarUrl = currentUser.avatarUrl;
+        if (typeof currentUser.donorAvailable === 'boolean') {
+          linked.donorAvailable = currentUser.donorAvailable;
+        }
+        if (currentUser.donorUnavailableReason !== undefined) {
+          linked.donorUnavailableReason = currentUser.donorUnavailableReason;
+        }
         await saveCollection(env, 'donors', donors);
       }
 
@@ -1903,7 +2004,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         currentUser.id,
         currentUser.name,
         'PROFILE_UPDATE',
-        'Memperbarui profil & Kartu Pendonor Digital'
+        `Memperbarui profil & status donor (${currentUser.donorAvailable === false ? 'Nonaktif / Tidak Bisa Donor' : 'Aktif'})`
       );
       return jsonResponse({ user: toPublicUser(currentUser) });
     }
@@ -1977,12 +2078,25 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
       const stockData = await getCollection<BloodStockItem[]>(env, 'stockData', DEFAULT_STOCK_DATA);
       const savedSettings = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
+      const savedDonationSettings = await getCollection<DonationSettings>(
+        env,
+        'donationSettings',
+        DEFAULT_DONATION_SETTINGS
+      );
       const allUsers = await listUsers(env);
 
       const safeDonors = donors.map((d) => {
         const owner = allUsers.find((u) => u.linkedDonorId === d.id || u.id === d.ownerUserId);
+        const resolvedAvailable =
+          typeof d.donorAvailable === 'boolean'
+            ? d.donorAvailable
+            : owner
+              ? owner.donorAvailable !== false
+              : true;
         return {
           ...d,
+          donorAvailable: resolvedAvailable,
+          donorUnavailableReason: d.donorUnavailableReason || owner?.donorUnavailableReason || '',
           avatarUrl: d.avatarUrl || owner?.avatarUrl || '',
           ownerUserId: d.ownerUserId || owner?.id,
           nik: isAdmin ? d.nik : d.nik ? `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}` : '',
@@ -1994,7 +2108,170 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         bookings,
         stockData,
         siteSettings: { ...DEFAULT_SITE_SETTINGS, ...savedSettings },
+        donationSettings: {
+          ...DEFAULT_DONATION_SETTINGS,
+          ...savedDonationSettings,
+          accounts: Array.isArray(savedDonationSettings.accounts) ? savedDonationSettings.accounts : [],
+        },
       });
+    }
+
+    // ---------------------------------------------------------------------
+    // PUBLIC DONATION PAGE & COMMENTS (PAGINATED LOAD MORE)
+    // ---------------------------------------------------------------------
+    if (method === 'GET' && pathname === '/api/donations') {
+      const savedDonationSettings = await getCollection<DonationSettings>(
+        env,
+        'donationSettings',
+        DEFAULT_DONATION_SETTINGS
+      );
+      const donationSettings: DonationSettings = {
+        ...DEFAULT_DONATION_SETTINGS,
+        ...savedDonationSettings,
+        accounts: Array.isArray(savedDonationSettings.accounts) ? savedDonationSettings.accounts : [],
+      };
+      const comments = await getCollection<DonationComment[]>(env, 'donationComments', []);
+      const totalAmount = comments.reduce(
+        (sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0),
+        0
+      );
+      return jsonResponse({
+        donationSettings,
+        totalComments: comments.length,
+        totalAmount,
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/donations/comments') {
+      const savedDonationSettings = await getCollection<DonationSettings>(
+        env,
+        'donationSettings',
+        DEFAULT_DONATION_SETTINGS
+      );
+      const settings: DonationSettings = {
+        ...DEFAULT_DONATION_SETTINGS,
+        ...savedDonationSettings,
+        accounts: Array.isArray(savedDonationSettings.accounts) ? savedDonationSettings.accounts : [],
+      };
+      const comments = await getCollection<DonationComment[]>(env, 'donationComments', []);
+      const defaultLimit = Math.max(1, Math.min(50, Number(settings.commentsPerPage) || 5));
+      const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+      const rawLimit = Number(url.searchParams.get('limit') ?? defaultLimit);
+      const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+      const limit =
+        Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, Math.floor(rawLimit)) : defaultLimit;
+      const slice = comments.slice(offset, offset + limit).map(maskPublicDonationComment);
+      const totalAmount = comments.reduce(
+        (sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0),
+        0
+      );
+      return jsonResponse({
+        comments: slice,
+        total: comments.length,
+        hasMore: offset + slice.length < comments.length,
+        pageSize: defaultLimit,
+        totalAmount,
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/donations/comments') {
+      const savedDonationSettings = await getCollection<DonationSettings>(
+        env,
+        'donationSettings',
+        DEFAULT_DONATION_SETTINGS
+      );
+      const settings: DonationSettings = {
+        ...DEFAULT_DONATION_SETTINGS,
+        ...savedDonationSettings,
+        accounts: Array.isArray(savedDonationSettings.accounts) ? savedDonationSettings.accounts : [],
+      };
+      if (!settings.enabled) {
+        return jsonResponse({ error: 'Halaman donasi sedang dinonaktifkan oleh Administrator.' }, 403);
+      }
+      if (!settings.commentsEnabled) {
+        return jsonResponse({ error: 'Kolom komentar donasi sedang dinonaktifkan oleh Administrator.' }, 403);
+      }
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (settings.requireLoginToComment && !currentUser) {
+        return jsonResponse(
+          { error: 'Silakan masuk akun terlebih dahulu untuk menulis komentar donasi.' },
+          401
+        );
+      }
+
+      const body = (await request.json().catch(() => ({}))) as {
+        authorName?: unknown;
+        hideName?: unknown;
+        amount?: unknown;
+        message?: unknown;
+      };
+      const wantsHideName = settings.allowAnonymousName && Boolean(body.hideName);
+      const rawAuthor =
+        typeof body.authorName === 'string' && body.authorName.trim()
+          ? body.authorName.trim().slice(0, 80)
+          : currentUser?.name || '';
+      if (!wantsHideName && rawAuthor.length < 2) {
+        return jsonResponse(
+          { error: 'Nama pengirim minimal 2 karakter atau centang sembunyikan nama.' },
+          400
+        );
+      }
+      const rawMessage = typeof body.message === 'string' ? body.message.trim().slice(0, 600) : '';
+      if (rawMessage.length < 2) {
+        return jsonResponse({ error: 'Komentar atau doa dukungan minimal 2 karakter.' }, 400);
+      }
+
+      let numericAmount = 0;
+      if (
+        settings.showAmountField &&
+        body.amount !== undefined &&
+        body.amount !== null &&
+        body.amount !== ''
+      ) {
+        const amountStr = String(body.amount).trim();
+        if (!/^\d+$/.test(amountStr)) {
+          return jsonResponse(
+            { error: 'Jumlah donasi hanya boleh berisi angka tanpa huruf atau simbol.' },
+            400
+          );
+        }
+        numericAmount = Math.min(1_000_000_000_000, Number(amountStr));
+      }
+
+      const comment: DonationComment = {
+        id: `DCM-${Date.now()}-${randomHex(2).toUpperCase()}`,
+        authorName: rawAuthor || 'Anonim',
+        displayName: wantsHideName ? 'Hamba Allah (Anonim)' : rawAuthor,
+        hideName: wantsHideName,
+        amount: numericAmount,
+        message: rawMessage,
+        userId: currentUser?.id,
+        createdAt: new Date().toISOString(),
+      };
+
+      const existingComments = await getCollection<DonationComment[]>(env, 'donationComments', []);
+      const nextComments = [comment, ...existingComments].slice(0, 1000);
+      await saveCollection(env, 'donationComments', nextComments);
+      await appendAuditLog(
+        env,
+        currentUser?.id || 'GUEST',
+        currentUser?.name || comment.displayName,
+        'DONATION_COMMENT_CREATE',
+        `Komentar donasi baru (${comment.hideName ? 'Anonim' : comment.displayName}${numericAmount > 0 ? ` · Rp ${numericAmount.toLocaleString('id-ID')}` : ''})`
+      );
+
+      const totalAmount = nextComments.reduce(
+        (sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0),
+        0
+      );
+      return jsonResponse(
+        {
+          comment: maskPublicDonationComment(comment),
+          total: nextComments.length,
+          totalAmount,
+        },
+        201
+      );
     }
 
     if (method === 'POST' && pathname === '/api/donors') {
@@ -2013,9 +2290,20 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         phone: string;
         city: string;
         lastDonorDate: string;
+        donorAvailable: boolean;
+        donorUnavailableReason: string;
         manualByAdmin: boolean;
         linkToMyAccount: boolean;
+        duplicateStrategy: 'keep_existing' | 'replace_existing';
       }>;
+
+      const canonicalPhoneKey = (raw?: string | null): string => {
+        const digits = String(raw || '').replace(/\D/g, '');
+        if (digits.length < 6) return '';
+        if (digits.startsWith('62') && digits.length >= 9) return `0${digits.slice(2)}`;
+        if (digits.startsWith('8') && digits.length >= 9) return `0${digits}`;
+        return digits;
+      };
 
       const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
       const hasExistingCard = Boolean(
@@ -2037,7 +2325,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
       const cleanName = typeof b.name === 'string' ? b.name.trim().slice(0, 100) : '';
       const cleanPhone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 24) : '';
-      if (cleanName.length < 2 || cleanPhone.replace(/\D/g, '').length < 6) {
+      const phoneKey = canonicalPhoneKey(cleanPhone);
+      if (cleanName.length < 2 || !phoneKey) {
         return jsonResponse(
           { error: 'Nama pendonor (min. 2 huruf) dan nomor HP aktif wajib diisi.' },
           400
@@ -2063,7 +2352,123 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return jsonResponse({ error: 'Tanggal donor terakhir tidak valid.' }, 400);
       }
 
+      const finalBlood: BloodType = BLOOD_TYPES.includes(b.bloodType as BloodType)
+        ? (b.bloodType as BloodType)
+        : 'O+';
+      const finalCity = (
+        typeof b.city === 'string' && b.city.trim() ? b.city.trim() : 'Kab. Landak'
+      ).slice(0, 80);
+
+      const existingByPhone = donors.find((d) => canonicalPhoneKey(d.phone) === phoneKey);
+      if (existingByPhone) {
+        if (b.duplicateStrategy === 'keep_existing') {
+          return jsonResponse({
+            donor: existingByPhone,
+            user: toPublicUser(currentUser),
+            keptExisting: true,
+            replaced: false,
+          });
+        }
+
+        if (b.duplicateStrategy === 'replace_existing') {
+          const ownedByAnotherUser =
+            Boolean(existingByPhone.ownerUserId) && existingByPhone.ownerUserId !== currentUser.id;
+          if (ownedByAnotherUser && currentUser.role !== 'admin') {
+            return jsonResponse(
+              {
+                error: `Nomor HP ini tertaut pada Kartu Pribadi akun lain (${existingByPhone.name}). Hanya pemilik akun atau Admin yang dapat mengganti datanya.`,
+              },
+              403
+            );
+          }
+
+          existingByPhone.name = cleanName;
+          existingByPhone.bloodType = finalBlood;
+          existingByPhone.phone = cleanPhone;
+          existingByPhone.city = finalCity;
+          if (cleanNik) existingByPhone.nik = cleanNik;
+          if (typeof b.dob === 'string' && b.dob.trim()) existingByPhone.dob = b.dob.trim();
+          if (b.gender === 'Perempuan' || b.gender === 'Laki-laki') existingByPhone.gender = b.gender;
+          if (finalWeight > 0) existingByPhone.weight = finalWeight;
+          if (normalizedLastDate) existingByPhone.lastDonorDate = normalizedLastDate;
+          if (typeof b.donorAvailable === 'boolean') existingByPhone.donorAvailable = b.donorAvailable;
+          if (typeof b.donorUnavailableReason === 'string') {
+            existingByPhone.donorUnavailableReason = b.donorUnavailableReason.trim().slice(0, 160);
+          }
+
+          if (wantsPersonalLink && !existingByPhone.ownerUserId) {
+            existingByPhone.ownerUserId = currentUser.id;
+            existingByPhone.avatarUrl = existingByPhone.avatarUrl || currentUser.avatarUrl || '';
+            currentUser.linkedDonorId = existingByPhone.id;
+          }
+
+          await saveCollection(env, 'donors', donors);
+
+          const allUsers = await listUsers(env);
+          const owner = allUsers.find(
+            (u) =>
+              u.linkedDonorId === existingByPhone.id ||
+              (existingByPhone.ownerUserId && u.id === existingByPhone.ownerUserId)
+          );
+          if (owner) {
+            owner.name = existingByPhone.name;
+            owner.city = existingByPhone.city;
+            owner.bloodType = existingByPhone.bloodType;
+            owner.phone = existingByPhone.phone;
+            if (typeof existingByPhone.donorAvailable === 'boolean') {
+              owner.donorAvailable = existingByPhone.donorAvailable;
+            }
+            if (existingByPhone.donorUnavailableReason !== undefined) {
+              owner.donorUnavailableReason = existingByPhone.donorUnavailableReason;
+            }
+            owner.updatedAt = new Date().toISOString();
+            await upsertUser(env, owner);
+            if (owner.id === currentUser.id) {
+              Object.assign(currentUser, owner);
+            }
+          }
+
+          await appendAuditLog(
+            env,
+            currentUser.id,
+            currentUser.name,
+            'DONOR_DUPLICATE_REPLACE',
+            `Memperbarui data pendonor ${existingByPhone.id} karena nomor HP sama (${cleanPhone})`
+          );
+          return jsonResponse({
+            donor: existingByPhone,
+            user: toPublicUser(currentUser),
+            replaced: true,
+            keptExisting: false,
+          });
+        }
+
+        return jsonResponse(
+          {
+            code: 'DUPLICATE_PHONE',
+            error: `Nomor HP ${cleanPhone} sudah terdaftar atas nama ${existingByPhone.name} (${existingByPhone.bloodType}). Pilih data mana yang ingin disimpan.`,
+            existingDonor: {
+              ...existingByPhone,
+              nik: currentUser.role === 'admin' ? existingByPhone.nik : '',
+            },
+          },
+          409
+        );
+      }
+
       const todayStr = new Date().toISOString().split('T')[0];
+      const resolvedDonorAvailable =
+        typeof b.donorAvailable === 'boolean'
+          ? b.donorAvailable
+          : wantsPersonalLink
+            ? currentUser.donorAvailable !== false
+            : true;
+      const resolvedUnavailableReason =
+        typeof b.donorUnavailableReason === 'string'
+          ? b.donorUnavailableReason.trim().slice(0, 160)
+          : wantsPersonalLink
+            ? currentUser.donorUnavailableReason || ''
+            : '';
       const newDonor: Donor = {
         id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}-${randomHex(1).toUpperCase()}`,
         name: cleanName,
@@ -2071,21 +2476,23 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         dob: typeof b.dob === 'string' ? b.dob.trim() : '',
         gender: b.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
         weight: finalWeight,
-        bloodType: BLOOD_TYPES.includes(b.bloodType as BloodType) ? (b.bloodType as BloodType) : 'O+',
+        bloodType: finalBlood,
         phone: cleanPhone,
-        city: (typeof b.city === 'string' && b.city.trim() ? b.city.trim() : 'Kab. Landak').slice(0, 80),
+        city: finalCity,
         lastDonorDate: normalizedLastDate || '',
         donationCount: normalizedLastDate ? 1 : 0,
         registeredAt: todayStr,
         avatarUrl: wantsPersonalLink ? currentUser.avatarUrl || '' : '',
         ownerUserId: wantsPersonalLink ? currentUser.id : undefined,
         createdByUserId: currentUser.id,
+        donorAvailable: resolvedDonorAvailable,
+        donorUnavailableReason: resolvedUnavailableReason,
         donations: normalizedLastDate
           ? [
               {
                 id: `DON-${Date.now()}`,
                 date: normalizedLastDate,
-                location: (b.city || 'Kab. Landak').trim(),
+                location: finalCity,
                 component: 'Whole Blood',
                 bags: 1,
                 note: 'Riwayat donasi sebelum registrasi digital',
@@ -2136,6 +2543,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           city?: unknown;
           bloodType?: unknown;
           gender?: unknown;
+          conflictAction?: 'keep_existing' | 'replace_existing';
         }>;
         defaultCity?: unknown;
         defaultBloodType?: unknown;
@@ -2148,6 +2556,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return jsonResponse({ error: 'Maksimal 300 pendonor dalam satu kali impor.' }, 400);
       }
 
+      const canonicalPhoneKey = (raw?: string | null): string => {
+        const digits = String(raw || '').replace(/\D/g, '');
+        if (digits.length < 6) return '';
+        if (digits.startsWith('62') && digits.length >= 9) return `0${digits.slice(2)}`;
+        if (digits.startsWith('8') && digits.length >= 9) return `0${digits}`;
+        return digits;
+      };
+
       const defaultCity =
         typeof body.defaultCity === 'string' && body.defaultCity.trim()
           ? body.defaultCity.trim().slice(0, 80)
@@ -2159,13 +2575,23 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
       const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
       const todayStr = new Date().toISOString().split('T')[0];
+      const existingByPhone = new Map<string, Donor>();
+      for (const d of donors) {
+        const k = canonicalPhoneKey(d.phone);
+        if (k && !existingByPhone.has(k)) existingByPhone.set(k, d);
+      }
+
       const created: Donor[] = [];
+      const createdByPhone = new Map<string, Donor>();
+      let updatedCount = 0;
+      let keptExistingCount = 0;
       let skippedCount = 0;
 
       for (const row of body.donors) {
         const cleanName = typeof row?.name === 'string' ? row.name.trim().slice(0, 100) : '';
         const cleanPhone = typeof row?.phone === 'string' ? row.phone.trim().slice(0, 24) : '';
-        if (cleanName.length < 2 || cleanPhone.replace(/\D/g, '').length < 6) {
+        const phoneKey = canonicalPhoneKey(cleanPhone);
+        if (cleanName.length < 2 || !phoneKey) {
           skippedCount++;
           continue;
         }
@@ -2177,8 +2603,37 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           typeof row?.bloodType === 'string' && BLOOD_TYPES.includes(row.bloodType as BloodType)
             ? (row.bloodType as BloodType)
             : defaultBloodType;
+        const action = row?.conflictAction === 'replace_existing' ? 'replace_existing' : 'keep_existing';
 
-        created.push({
+        const existing = existingByPhone.get(phoneKey);
+        if (existing) {
+          const ownedByAnother = Boolean(existing.ownerUserId) && existing.ownerUserId !== currentUser.id;
+          if (action === 'replace_existing' && (!ownedByAnother || currentUser.role === 'admin')) {
+            existing.name = cleanName;
+            existing.phone = cleanPhone;
+            existing.city = cleanCity;
+            existing.bloodType = rowBlood;
+            updatedCount++;
+          } else {
+            keptExistingCount++;
+          }
+          continue;
+        }
+
+        const inBatch = createdByPhone.get(phoneKey);
+        if (inBatch) {
+          if (action === 'replace_existing') {
+            inBatch.name = cleanName;
+            inBatch.phone = cleanPhone;
+            inBatch.city = cleanCity;
+            inBatch.bloodType = rowBlood;
+          } else {
+            keptExistingCount++;
+          }
+          continue;
+        }
+
+        const newDonor: Donor = {
           id: `ND-2026-${Math.floor(1000 + Math.random() * 9000)}-${randomHex(2).toUpperCase()}`,
           name: cleanName,
           nik: '',
@@ -2194,10 +2649,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           avatarUrl: '',
           createdByUserId: currentUser.id,
           donations: [],
-        });
+        };
+        created.push(newDonor);
+        createdByPhone.set(phoneKey, newDonor);
       }
 
-      if (created.length === 0) {
+      if (created.length === 0 && updatedCount === 0 && keptExistingCount === 0) {
         return jsonResponse(
           { error: 'Tidak ada baris valid (wajib ada Nama dan Nomor HP aktif).' },
           400
@@ -2210,10 +2667,16 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         currentUser.id,
         currentUser.name,
         'DONOR_BULK_IMPORT',
-        `Mengimpor ${created.length} pendonor ke direktori (dilewati: ${skippedCount})`
+        `Impor pendonor: +${created.length} baru, ${updatedCount} diperbarui, ${keptExistingCount} pertahankan lama, ${skippedCount} dilewati`
       );
       return jsonResponse(
-        { createdCount: created.length, skippedCount, donors: created },
+        {
+          createdCount: created.length,
+          updatedCount,
+          keptExistingCount,
+          skippedCount,
+          donors: created,
+        },
         201
       );
     }
@@ -2242,6 +2705,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           city: string;
           lastDonorDate: string;
           bloodType: BloodType;
+          donorAvailable: boolean;
+          donorUnavailableReason: string;
           recordDonationToday: boolean;
           recordDonation: boolean;
           donationDate: string;
@@ -2275,12 +2740,49 @@ export async function onRequest(context: PagesContext): Promise<Response> {
               403
             );
           }
+          if (typeof b.phone === 'string') {
+            const nextPhone = b.phone.trim().slice(0, 24);
+            const digits = nextPhone.replace(/\D/g, '');
+            const nextKey =
+              digits.length < 6
+                ? ''
+                : digits.startsWith('62') && digits.length >= 9
+                  ? `0${digits.slice(2)}`
+                  : digits.startsWith('8') && digits.length >= 9
+                    ? `0${digits}`
+                    : digits;
+            if (nextKey) {
+              const conflict = donors.find((other) => {
+                if (other.id === donor.id) return false;
+                const od = (other.phone || '').replace(/\D/g, '');
+                const ok =
+                  od.length < 6
+                    ? ''
+                    : od.startsWith('62') && od.length >= 9
+                      ? `0${od.slice(2)}`
+                      : od.startsWith('8') && od.length >= 9
+                        ? `0${od}`
+                        : od;
+                return ok === nextKey;
+              });
+              if (conflict) {
+                return jsonResponse(
+                  { error: `Nomor HP ${nextPhone} sudah digunakan oleh pendonor lain (${conflict.name}).` },
+                  409
+                );
+              }
+            }
+            donor.phone = nextPhone;
+          }
           if (typeof b.name === 'string' && b.name.trim()) donor.name = b.name.trim().slice(0, 100);
           if (typeof b.weight === 'number' && b.weight >= 0) donor.weight = b.weight;
-          if (typeof b.phone === 'string') donor.phone = b.phone.trim().slice(0, 24);
           if (typeof b.city === 'string' && b.city.trim()) donor.city = b.city.trim().slice(0, 80);
           if (typeof b.lastDonorDate === 'string') donor.lastDonorDate = b.lastDonorDate;
           if (b.bloodType && BLOOD_TYPES.includes(b.bloodType)) donor.bloodType = b.bloodType;
+          if (typeof b.donorAvailable === 'boolean') donor.donorAvailable = b.donorAvailable;
+          if (typeof b.donorUnavailableReason === 'string') {
+            donor.donorUnavailableReason = b.donorUnavailableReason.trim().slice(0, 160);
+          }
 
           const allUsers = await listUsers(env);
           const owner = allUsers.find(
@@ -2292,6 +2794,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             owner.city = donor.city;
             owner.bloodType = donor.bloodType;
             owner.phone = donor.phone;
+            if (typeof donor.donorAvailable === 'boolean') owner.donorAvailable = donor.donorAvailable;
+            if (donor.donorUnavailableReason !== undefined) {
+              owner.donorUnavailableReason = donor.donorUnavailableReason;
+            }
             owner.updatedAt = new Date().toISOString();
             await upsertUser(env, owner);
           }
@@ -2681,6 +3187,61 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return jsonResponse({ siteSettings: settings });
       }
 
+      if (method === 'PATCH' && pathname === '/api/admin/donation-settings') {
+        const currentSettings = await getCollection<DonationSettings>(
+          env,
+          'donationSettings',
+          DEFAULT_DONATION_SETTINGS
+        );
+        const body = (await request.json().catch(() => ({}))) as Partial<
+          Record<keyof DonationSettings, unknown>
+        >;
+        const { settings, error } = validateAndMergeDonationSettings(currentSettings, body);
+        if (error || !settings) {
+          return jsonResponse({ error: error || 'Pengaturan donasi tidak valid.' }, 400);
+        }
+        await saveCollection(env, 'donationSettings', settings);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_DONATION_SETTINGS_UPDATE',
+          `Memperbarui pengaturan donasi (${settings.accounts.length} rekening, ${settings.commentsPerPage} komentar/muat, komentar ${settings.commentsEnabled ? 'aktif' : 'nonaktif'})`
+        );
+        return jsonResponse({ donationSettings: settings });
+      }
+
+      if (method === 'GET' && pathname === '/api/admin/donations/comments') {
+        const comments = await getCollection<DonationComment[]>(env, 'donationComments', []);
+        const totalAmount = comments.reduce(
+          (sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0),
+          0
+        );
+        return jsonResponse({ comments, total: comments.length, totalAmount });
+      }
+
+      if (method === 'DELETE' && pathname.startsWith('/api/admin/donations/comments/')) {
+        const commentId = decodeURIComponent(pathname.slice('/api/admin/donations/comments/'.length));
+        const comments = await getCollection<DonationComment[]>(env, 'donationComments', []);
+        const nextComments = comments.filter((c) => c.id !== commentId);
+        if (nextComments.length === comments.length) {
+          return jsonResponse({ error: 'Komentar tidak ditemukan.' }, 404);
+        }
+        await saveCollection(env, 'donationComments', nextComments);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_DONATION_COMMENT_DELETE',
+          `Menghapus komentar donasi ${commentId}`
+        );
+        const totalAmount = nextComments.reduce(
+          (sum, c) => sum + (Number(c.amount) > 0 ? Math.floor(Number(c.amount)) : 0),
+          0
+        );
+        return jsonResponse({ ok: true, total: nextComments.length, totalAmount });
+      }
+
       if (pathname.startsWith('/api/admin/users/')) {
         const targetId = decodeURIComponent(pathname.slice('/api/admin/users/'.length));
         if (method === 'PATCH') {
@@ -2807,6 +3368,95 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             : `Menghapus permintaan darah demo (${removedCount} item)`
         );
         return jsonResponse({ ok: true, removedCount, requests: nextRequests });
+      }
+
+      if (method === 'GET' && pathname === '/api/admin/export-backup') {
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+        const bookings = await getCollection<BookingTicket[]>(env, 'bookings', []);
+        const stockData = await getCollection<BloodStockItem[]>(env, 'stockData', DEFAULT_STOCK_DATA);
+        const siteSettings = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
+        const donationSettings = await getCollection<DonationSettings>(
+          env,
+          'donationSettings',
+          DEFAULT_DONATION_SETTINGS
+        );
+        const donationComments = await getCollection<DonationComment[]>(env, 'donationComments', []);
+        return jsonResponse({
+          exportedAt: new Date().toISOString(),
+          app: 'NadiDonor',
+          donors,
+          requests,
+          bookings,
+          stockData,
+          siteSettings,
+          donationSettings,
+          donationComments,
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/restore-backup') {
+        const body = (await request.json().catch(() => ({}))) as {
+          donors?: Donor[];
+          requests?: BloodRequest[];
+          bookings?: BookingTicket[];
+          stockData?: BloodStockItem[];
+          siteSettings?: Partial<SiteSettings>;
+          donationSettings?: Partial<DonationSettings>;
+          donationComments?: DonationComment[];
+        };
+        const restored: string[] = [];
+        if (Array.isArray(body.donors)) {
+          await saveCollection(env, 'donors', body.donors);
+          restored.push(`pendonor (${body.donors.length})`);
+        }
+        if (Array.isArray(body.requests)) {
+          await saveCollection(env, 'requests', body.requests);
+          restored.push(`permintaan (${body.requests.length})`);
+        }
+        if (Array.isArray(body.bookings)) {
+          await saveCollection(env, 'bookings', body.bookings);
+          restored.push(`booking (${body.bookings.length})`);
+        }
+        if (Array.isArray(body.stockData) && body.stockData.length > 0) {
+          await saveCollection(env, 'stockData', body.stockData);
+          restored.push(`stok (${body.stockData.length})`);
+        }
+        if (body.siteSettings && typeof body.siteSettings === 'object') {
+          const current = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
+          const validated = validateAndMergeSiteSettings(current, body.siteSettings);
+          if (validated.settings) {
+            await saveCollection(env, 'siteSettings', validated.settings);
+            restored.push('pengaturan situs');
+          }
+        }
+        if (body.donationSettings && typeof body.donationSettings === 'object') {
+          const current = await getCollection<DonationSettings>(
+            env,
+            'donationSettings',
+            DEFAULT_DONATION_SETTINGS
+          );
+          const validated = validateAndMergeDonationSettings(current, body.donationSettings);
+          if (validated.settings) {
+            await saveCollection(env, 'donationSettings', validated.settings);
+            restored.push('pengaturan donasi');
+          }
+        }
+        if (Array.isArray(body.donationComments)) {
+          await saveCollection(env, 'donationComments', body.donationComments);
+          restored.push(`komentar donasi (${body.donationComments.length})`);
+        }
+        if (restored.length === 0) {
+          return jsonResponse({ error: 'Tidak ada data cadangan yang valid di dalam file JSON.' }, 400);
+        }
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_RESTORE_BACKUP',
+          `Memulihkan cadangan ke database: ${restored.join(', ')}`
+        );
+        return jsonResponse({ ok: true, restored });
       }
 
       if (method === 'POST' && pathname === '/api/admin/reset-demo') {

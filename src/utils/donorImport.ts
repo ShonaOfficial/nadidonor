@@ -55,6 +55,14 @@ export function normalizePhoneToken(raw: string): string {
   return digits;
 }
 
+export function canonicalPhoneKey(raw?: string | null): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 6) return '';
+  if (digits.startsWith('62') && digits.length >= 9) return `0${digits.slice(2)}`;
+  if (digits.startsWith('8') && digits.length >= 9) return `0${digits}`;
+  return digits;
+}
+
 function splitDelimitedLine(line: string, delimiter: string): string[] {
   const out: string[] = [];
   let cur = '';

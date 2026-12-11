@@ -1,5 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DEFAULT_REQUESTS, DEFAULT_SITE_SETTINGS } from '../constants/nadidonor';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DEFAULT_DONATION_SETTINGS,
+  DEFAULT_REQUESTS,
+  DEFAULT_SITE_SETTINGS,
+} from '../constants/nadidonor';
 import type {
   AuditLogEntry,
   AuthConfig,
@@ -7,11 +11,17 @@ import type {
   BloodRequest,
   BloodStockItem,
   BloodType,
+  DonationAccount,
+  DonationAccountType,
+  DonationComment,
+  DonationSettings,
   MediaAssetSummary,
   SiteSettings,
   TabId,
   UrgencyLevel,
 } from '../types/nadidonor';
+import { formatRupiah, sanitizeDigitsOnly } from '../utils/donation';
+import { uploadMediaToServer } from '../utils/mediaUpload';
 
 interface AdminPanelViewProps {
   currentUser: AuthUser | null;
@@ -20,13 +30,15 @@ interface AdminPanelViewProps {
   stockData: BloodStockItem[];
   siteSettings: SiteSettings;
   onSiteSettingsUpdated: (settings: SiteSettings) => void;
+  donationSettings: DonationSettings;
+  onDonationSettingsUpdated: (settings: DonationSettings) => void;
   onSwitchTab: (tab: TabId) => void;
   onCopyText: (text: string, title: string) => void;
   onRefreshPlatformData: () => Promise<void>;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
 }
 
-type AdminSubTab = 'users' | 'moderation' | 'seo' | 'integrations';
+type AdminSubTab = 'users' | 'moderation' | 'donations' | 'seo' | 'integrations';
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   currentUser,
@@ -35,6 +47,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   stockData,
   siteSettings,
   onSiteSettingsUpdated,
+  donationSettings,
+  onDonationSettingsUpdated,
   onSwitchTab,
   onCopyText,
   onRefreshPlatformData,
@@ -65,9 +79,31 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [siteForm, setSiteForm] = useState<SiteSettings>(siteSettings);
   const [savingSeo, setSavingSeo] = useState(false);
 
+  // Donation & Comment Settings + Moderation State
+  const [donationForm, setDonationForm] = useState<DonationSettings>(donationSettings);
+  const [savingDonation, setSavingDonation] = useState(false);
+  const [uploadingQris, setUploadingQris] = useState(false);
+  const qrisFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [newAccType, setNewAccType] = useState<DonationAccountType>('bank');
+  const [newAccProvider, setNewAccProvider] = useState('');
+  const [newAccNumber, setNewAccNumber] = useState('');
+  const [newAccName, setNewAccName] = useState('');
+  const [newAccNote, setNewAccNote] = useState('');
+  const [editingAccId, setEditingAccId] = useState<string | null>(null);
+
+  const [donationComments, setDonationComments] = useState<DonationComment[]>([]);
+  const [donationTotalAmount, setDonationTotalAmount] = useState(0);
+  const [loadingDonationComments, setLoadingDonationComments] = useState(false);
+  const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<string | null>(null);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
+
   useEffect(() => {
     setSiteForm(siteSettings);
   }, [siteSettings]);
+
+  useEffect(() => {
+    setDonationForm(donationSettings);
+  }, [donationSettings]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -99,11 +135,36 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   }, [onShowToast]);
 
+  const loadDonationComments = useCallback(async () => {
+    if (currentUser?.role !== 'admin') return;
+    setLoadingDonationComments(true);
+    try {
+      const resp = await fetch('/api/admin/donations/comments', { credentials: 'include' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        comments?: DonationComment[];
+        totalAmount?: number;
+      };
+      setDonationComments(Array.isArray(data.comments) ? data.comments : []);
+      setDonationTotalAmount(Number(data.totalAmount || 0));
+    } catch {
+      // ignore
+    } finally {
+      setLoadingDonationComments(false);
+    }
+  }, [currentUser?.role]);
+
   useEffect(() => {
     if (currentUser?.role === 'admin') {
       void loadOverview();
     }
   }, [currentUser?.role, loadOverview]);
+
+  useEffect(() => {
+    if (currentUser?.role === 'admin' && subTab === 'donations') {
+      void loadDonationComments();
+    }
+  }, [currentUser?.role, subTab, loadDonationComments]);
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -353,6 +414,150 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   };
 
+  const handleUploadQris = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingQris(true);
+    try {
+      const uploaded = await uploadMediaToServer({ file, purpose: 'general', maxDim: 720 });
+      setDonationForm((prev) => ({ ...prev, qrisImageUrl: uploaded.url }));
+      onShowToast('QRIS Terunggah', 'Gambar QRIS berhasil diunggah. Klik Simpan Pengaturan Donasi untuk menerapkan.');
+    } catch (err) {
+      onShowToast('Gagal Mengunggah QRIS', err instanceof Error ? err.message : 'Coba gambar lain.', true);
+    } finally {
+      setUploadingQris(false);
+      if (qrisFileInputRef.current) qrisFileInputRef.current.value = '';
+    }
+  };
+
+  const handleAddOrUpdateAccount = () => {
+    const provider = newAccProvider.trim();
+    const accountNumber = newAccNumber.trim();
+    const accountName = newAccName.trim() || 'NadiDonor';
+    const note = newAccNote.trim();
+    if (!provider || !accountNumber) {
+      onShowToast('Data Rekening Belum Lengkap', 'Isi minimal nama bank/e-wallet dan nomor rekening.', true);
+      return;
+    }
+
+    if (editingAccId) {
+      setDonationForm((prev) => ({
+        ...prev,
+        accounts: prev.accounts.map((a) =>
+          a.id === editingAccId
+            ? { ...a, type: newAccType, provider, accountNumber, accountName, note }
+            : a
+        ),
+      }));
+      setEditingAccId(null);
+      onShowToast('Rekening Diperbarui', 'Klik Simpan Pengaturan Donasi agar perubahan tersimpan permanen.');
+    } else {
+      const created: DonationAccount = {
+        id: `ACC-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        type: newAccType,
+        provider,
+        accountNumber,
+        accountName,
+        note,
+      };
+      setDonationForm((prev) => ({
+        ...prev,
+        accounts: [...prev.accounts, created],
+      }));
+      onShowToast('Rekening Ditambahkan', 'Klik Simpan Pengaturan Donasi agar tampil di halaman Donasi.');
+    }
+
+    setNewAccType('bank');
+    setNewAccProvider('');
+    setNewAccNumber('');
+    setNewAccName('');
+    setNewAccNote('');
+  };
+
+  const handleEditAccount = (acc: DonationAccount) => {
+    setEditingAccId(acc.id);
+    setNewAccType(acc.type);
+    setNewAccProvider(acc.provider);
+    setNewAccNumber(acc.accountNumber);
+    setNewAccName(acc.accountName);
+    setNewAccNote(acc.note || '');
+  };
+
+  const handleRemoveAccount = (accId: string) => {
+    setDonationForm((prev) => ({
+      ...prev,
+      accounts: prev.accounts.filter((a) => a.id !== accId),
+    }));
+    if (editingAccId === accId) {
+      setEditingAccId(null);
+      setNewAccProvider('');
+      setNewAccNumber('');
+      setNewAccName('');
+      setNewAccNote('');
+    }
+  };
+
+  const handleSaveDonationSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const perPage = Math.max(1, Math.min(50, Math.floor(Number(donationForm.commentsPerPage) || 5)));
+    setSavingDonation(true);
+    try {
+      const resp = await fetch('/api/admin/donation-settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          ...donationForm,
+          commentsPerPage: perPage,
+        }),
+      });
+      const data = (await resp.json()) as { donationSettings?: DonationSettings; error?: string };
+      if (!resp.ok || !data.donationSettings) {
+        onShowToast('Gagal Menyimpan Donasi', data.error || 'Periksa kembali data pengaturan donasi.', true);
+        return;
+      }
+      setDonationForm(data.donationSettings);
+      onDonationSettingsUpdated(data.donationSettings);
+      onShowToast(
+        'Pengaturan Donasi Disimpan',
+        'Rekening, QRIS, dan pengaturan komentar donasi langsung diterapkan.'
+      );
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menyimpan pengaturan donasi.', true);
+    } finally {
+      setSavingDonation(false);
+    }
+  };
+
+  const handleDeleteDonationComment = async (commentId: string) => {
+    setDeletingCommentId(commentId);
+    try {
+      const resp = await fetch(`/api/admin/donations/comments/${encodeURIComponent(commentId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        totalAmount?: number;
+        error?: string;
+      };
+      if (!resp.ok) {
+        onShowToast('Gagal Menghapus Komentar', data.error || 'Operasi ditolak.', true);
+        return;
+      }
+      setDonationComments((prev) => prev.filter((c) => c.id !== commentId));
+      setConfirmDeleteCommentId(null);
+      if (typeof data.totalAmount === 'number') setDonationTotalAmount(data.totalAmount);
+      onShowToast('Komentar Dihapus', 'Komentar donasi berhasil dihapus permanen.');
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menghapus komentar donasi.', true);
+    } finally {
+      setDeletingCommentId(null);
+    }
+  };
+
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const googleCallbackHere = `${currentOrigin}/auth/callback/google`;
 
@@ -407,12 +612,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-4 gap-1 mt-5">
+        <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-5 gap-1 mt-5">
           {[
             { id: 'users' as const, label: 'Pengguna & Akses' },
             { id: 'moderation' as const, label: 'Stok & Moderasi' },
+            { id: 'donations' as const, label: 'Donasi & Komentar' },
             { id: 'seo' as const, label: 'SEO, AdSense & Situs' },
-            { id: 'integrations' as const, label: 'Integrasi, Media & Audit' },
+            { id: 'integrations' as const, label: 'Integrasi & Audit' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -493,6 +699,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full surface-card">
                           {u.provider}
                         </span>
+                        {u.donorAvailable === false && (
+                          <span className="pill-crit px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                            Tidak Bisa Donor
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                         {u.email} · ID {u.id}
@@ -773,7 +984,564 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
       )}
 
-      {/* Sub-tab 3: SEO, Search Engine Verification & Google AdSense */}
+      {/* Sub-tab 3: Donation Settings, Payment Accounts & Comment Moderation */}
+      {subTab === 'donations' && (
+        <div className="space-y-5">
+          <form onSubmit={handleSaveDonationSettings} className="space-y-5">
+            {/* General Donation Page Settings */}
+            <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="fluid-h2 font-extrabold">Pengaturan Halaman Donasi</h2>
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    Atur judul, deskripsi, target operasional, gambar QRIS, dan informasi konfirmasi untuk halaman Donasi.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSwitchTab('donasi')}
+                    className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                  >
+                    Lihat Halaman Donasi ↗
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDonationForm(DEFAULT_DONATION_SETTINGS)}
+                    className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-bold"
+                  >
+                    Nilai Bawaan
+                  </button>
+                </div>
+              </div>
+
+              <label className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <p className="text-xs font-extrabold">Aktifkan Penerimaan Donasi</p>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Jika dinonaktifkan, daftar rekening dan QRIS akan disembunyikan sementara dari pengunjung.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={donationForm.enabled}
+                  onChange={(e) =>
+                    setDonationForm((prev) => ({ ...prev, enabled: e.target.checked }))
+                  }
+                  className="w-5 h-5 accent-rose-600 rounded"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Judul Halaman Donasi *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={120}
+                    value={donationForm.title}
+                    onChange={(e) => setDonationForm((prev) => ({ ...prev, title: e.target.value }))}
+                    className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Subjudul Singkat
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={240}
+                    value={donationForm.subtitle}
+                    onChange={(e) => setDonationForm((prev) => ({ ...prev, subtitle: e.target.value }))}
+                    className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Deskripsi &amp; Tujuan Donasi
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={800}
+                    value={donationForm.description}
+                    onChange={(e) =>
+                      setDonationForm((prev) => ({ ...prev, description: e.target.value }))
+                    }
+                    className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Target Donasi (Rp, Angka Saja · 0 = Sembunyikan)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={donationForm.targetAmount ? String(donationForm.targetAmount) : ''}
+                    onChange={(e) => {
+                      const clean = sanitizeDigitsOnly(e.target.value, 12);
+                      setDonationForm((prev) => ({
+                        ...prev,
+                        targetAmount: clean ? Number(clean) : 0,
+                      }));
+                    }}
+                    placeholder="Mis. 5000000"
+                    className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Nomor WhatsApp Konfirmasi (Opsional)
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={32}
+                    value={donationForm.contactWhatsapp}
+                    onChange={(e) =>
+                      setDonationForm((prev) => ({ ...prev, contactWhatsapp: e.target.value }))
+                    }
+                    placeholder="0812xxxxxxxx"
+                    className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm tabular-nums"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Catatan Konfirmasi / Transparansi
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={400}
+                    value={donationForm.contactNote}
+                    onChange={(e) =>
+                      setDonationForm((prev) => ({ ...prev, contactNote: e.target.value }))
+                    }
+                    placeholder="Mis. Kirim bukti transfer ke WhatsApp konfirmasi atau tulis dukungan di bawah."
+                    className="field-control w-full rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* QRIS Upload / URL */}
+              <div className="surface-inset rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold">Gambar QRIS Donasi (Opsional)</p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Unggah gambar QRIS atau masukkan tautan gambar HTTPS agar donatur bisa scan langsung.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={qrisFileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => void handleUploadQris(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingQris}
+                      onClick={() => qrisFileInputRef.current?.click()}
+                      className="btn-tactile min-h-0 px-3.5 py-1.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                    >
+                      {uploadingQris ? 'Mengunggah...' : 'Unggah QRIS'}
+                    </button>
+                    {donationForm.qrisImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setDonationForm((prev) => ({ ...prev, qrisImageUrl: '' }))}
+                        className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-bold"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={donationForm.qrisImageUrl}
+                  onChange={(e) =>
+                    setDonationForm((prev) => ({ ...prev, qrisImageUrl: e.target.value }))
+                  }
+                  placeholder="/api/media/MED-... atau https://..."
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-semibold"
+                />
+                {donationForm.qrisImageUrl && (
+                  <div className="bg-white rounded-2xl p-2.5 inline-block border border-slate-200">
+                    <img
+                      src={donationForm.qrisImageUrl}
+                      alt="Pratinjau QRIS"
+                      referrerPolicy="no-referrer"
+                      className="w-36 h-36 object-contain rounded-lg"
+                    />
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Bank Accounts & E-Wallets Manager */}
+            <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="fluid-h2 font-extrabold">
+                  Daftar Rekening Bank, E-Wallet &amp; Lainnya ({donationForm.accounts.length})
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Tambahkan satu atau lebih nomor rekening bank, e-wallet (DANA/OVO/GoPay/ShopeePay), atau metode transfer lainnya.
+                </p>
+              </div>
+
+              {donationForm.accounts.length > 0 && (
+                <div className="space-y-2.5">
+                  {donationForm.accounts.map((acc) => (
+                    <div
+                      key={acc.id}
+                      className="surface-inset rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="pill-ok px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">
+                            {acc.type}
+                          </span>
+                          <span className="text-sm font-extrabold">{acc.provider}</span>
+                          <span className="font-mono text-xs font-extrabold tabular-nums" style={{ color: 'var(--accent)' }}>
+                            {acc.accountNumber}
+                          </span>
+                        </div>
+                        <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                          a.n. <strong>{acc.accountName}</strong>
+                          {acc.note ? ` · ${acc.note}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleEditAccount(acc)}
+                          className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAccount(acc.id)}
+                          className="pill-crit px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Add / Edit Account Inline Box */}
+              <div className="surface-inset rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-extrabold">
+                    {editingAccId ? 'Edit Rekening Terpilih' : '+ Tambah Rekening / Metode Pembayaran'}
+                  </p>
+                  {editingAccId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAccId(null);
+                        setNewAccProvider('');
+                        setNewAccNumber('');
+                        setNewAccName('');
+                        setNewAccNote('');
+                      }}
+                      className="text-[11px] font-bold underline"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      Batal Edit
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                  <select
+                    value={newAccType}
+                    onChange={(e) => setNewAccType(e.target.value as DonationAccountType)}
+                    className="field-control rounded-xl px-3 py-2 text-xs font-bold"
+                  >
+                    <option value="bank">Transfer Bank</option>
+                    <option value="ewallet">E-Wallet</option>
+                    <option value="qris">QRIS</option>
+                    <option value="other">Lainnya</option>
+                  </select>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={newAccProvider}
+                    onChange={(e) => setNewAccProvider(e.target.value)}
+                    placeholder="Nama Bank / E-Wallet (BCA, BRI, DANA)"
+                    className="field-control rounded-xl px-3 py-2 text-xs font-semibold"
+                  />
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={newAccNumber}
+                    onChange={(e) => setNewAccNumber(e.target.value)}
+                    placeholder="Nomor Rekening / No. HP"
+                    className="field-control rounded-xl px-3 py-2 text-xs font-mono font-bold tabular-nums"
+                  />
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={newAccName}
+                    onChange={(e) => setNewAccName(e.target.value)}
+                    placeholder="Atas Nama Pemilik"
+                    className="field-control rounded-xl px-3 py-2 text-xs font-semibold"
+                  />
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={newAccNote}
+                    onChange={(e) => setNewAccNote(e.target.value)}
+                    placeholder="Catatan (opsional)"
+                    className="field-control rounded-xl px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleAddOrUpdateAccount}
+                    className="btn-tactile px-4 py-2 rounded-xl text-xs font-extrabold"
+                  >
+                    {editingAccId ? 'Perbarui di Daftar' : '+ Tambahkan ke Daftar Rekening'}
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Comment Behavior Settings */}
+            <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="fluid-h2 font-extrabold">Pengaturan Komentar Halaman Donasi</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Atur aktif/nonaktif fitur komentar, jumlah komentar yang dimuat per klik &ldquo;Muat Lebih Banyak&rdquo;, izin sembunyikan nama, dan kolom nominal donasi.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-extrabold">Aktifkan Fitur Komentar</p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Tampilkan formulir dan daftar komentar di halaman Donasi.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={donationForm.commentsEnabled}
+                    onChange={(e) =>
+                      setDonationForm((prev) => ({ ...prev, commentsEnabled: e.target.checked }))
+                    }
+                    className="w-5 h-5 accent-rose-600 rounded"
+                  />
+                </label>
+
+                <div className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-extrabold">Jumlah Komentar Ditampilkan (1–50)</p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Jumlah komentar awal &amp; tiap klik &ldquo;Muat Lebih Banyak&rdquo;.
+                    </p>
+                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    required
+                    value={donationForm.commentsPerPage}
+                    onChange={(e) => {
+                      const v = parseInt(e.target.value, 10);
+                      setDonationForm((prev) => ({
+                        ...prev,
+                        commentsPerPage: Number.isNaN(v) ? 1 : Math.max(1, Math.min(50, v)),
+                      }));
+                    }}
+                    className="field-control w-20 rounded-xl px-3 py-1.5 text-sm font-extrabold text-center tabular-nums"
+                  />
+                </div>
+
+                <label className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-extrabold">Izinkan Sembunyikan Nama (Anonim)</p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Pengguna dapat memilih nama tampil atau disembunyikan sebagai Hamba Allah.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={donationForm.allowAnonymousName}
+                    onChange={(e) =>
+                      setDonationForm((prev) => ({ ...prev, allowAnonymousName: e.target.checked }))
+                    }
+                    className="w-5 h-5 accent-rose-600 rounded"
+                  />
+                </label>
+
+                <label className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-extrabold">Tampilkan Kolom Jumlah Donasi</p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Kolom input nominal khusus angka (tanpa huruf) di form komentar.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={donationForm.showAmountField}
+                    onChange={(e) =>
+                      setDonationForm((prev) => ({ ...prev, showAmountField: e.target.checked }))
+                    }
+                    className="w-5 h-5 accent-rose-600 rounded"
+                  />
+                </label>
+
+                <label className="sm:col-span-2 surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-extrabold">Wajib Masuk Akun untuk Berkomentar</p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Jika aktif, hanya pengguna yang sudah login yang dapat mengirim komentar donasi.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={donationForm.requireLoginToComment}
+                    onChange={(e) =>
+                      setDonationForm((prev) => ({
+                        ...prev,
+                        requireLoginToComment: e.target.checked,
+                      }))
+                    }
+                    className="w-5 h-5 accent-rose-600 rounded"
+                  />
+                </label>
+              </div>
+
+              <div
+                className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t"
+                style={{ borderColor: 'var(--border-control)' }}
+              >
+                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Terakhir disimpan:{' '}
+                  {donationSettings.updatedAt
+                    ? new Date(donationSettings.updatedAt).toLocaleString('id-ID')
+                    : 'Bawaan'}
+                </span>
+                <button
+                  type="submit"
+                  disabled={savingDonation}
+                  className="btn-cta px-6 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold disabled:opacity-60"
+                >
+                  {savingDonation ? 'Menyimpan...' : 'Simpan Pengaturan Donasi & Komentar'}
+                </button>
+              </div>
+            </section>
+          </form>
+
+          {/* Donation Comments Moderation List */}
+          <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="fluid-h2 font-extrabold">
+                  Moderasi Komentar Donasi ({donationComments.length})
+                </h2>
+                <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                  Total nominal tercatat: <strong>{formatRupiah(donationTotalAmount)}</strong> · Admin dapat melihat identitas asli dan menghapus komentar yang tidak sesuai.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadDonationComments()}
+                className="btn-tactile min-h-0 px-3.5 py-1.5 rounded-xl text-xs font-extrabold"
+              >
+                {loadingDonationComments ? 'Memuat...' : 'Segarkan Komentar'}
+              </button>
+            </div>
+
+            {donationComments.length === 0 ? (
+              <div className="surface-inset rounded-2xl p-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                Belum ada komentar donasi yang masuk.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+                {donationComments.map((c) => (
+                  <div
+                    key={c.id}
+                    className="surface-inset rounded-2xl p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs sm:text-sm font-extrabold">
+                          {c.authorName || c.displayName}
+                        </span>
+                        {c.hideName && (
+                          <span className="pill-warn px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                            Disembunyikan di Publik (Anonim)
+                          </span>
+                        )}
+                        {c.amount > 0 && (
+                          <span className="pill-ok px-2 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums">
+                            {formatRupiah(c.amount)}
+                          </span>
+                        )}
+                        <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {new Date(c.createdAt).toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed break-words" style={{ color: 'var(--text-secondary)' }}>
+                        {c.message}
+                      </p>
+                    </div>
+
+                    <div className="shrink-0">
+                      {confirmDeleteCommentId === c.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingCommentId === c.id}
+                            onClick={() => void handleDeleteDonationComment(c.id)}
+                            className="btn-cta min-h-0 px-3 py-1.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                          >
+                            {deletingCommentId === c.id ? '...' : 'Konfirmasi Hapus'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteCommentId(null)}
+                            className="btn-tactile min-h-0 px-2.5 py-1.5 rounded-xl text-xs font-bold"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteCommentId(c.id)}
+                          className="pill-crit px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Sub-tab 4: SEO, Search Engine Verification & Google AdSense */}
       {subTab === 'seo' && (
         <form onSubmit={handleSaveSiteSettings} className="space-y-5">
           <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
