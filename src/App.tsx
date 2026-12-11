@@ -41,7 +41,8 @@ import { formatDateID } from './utils/medical';
 
 const DEFAULT_AUTH_CONFIG: AuthConfig = {
   googleConfigured: false,
-  cloudflareOAuthConfigured: false,
+  d1Configured: false,
+  qrConfigured: false,
   turnstileSiteKey: import.meta.env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '',
   turnstileEnforced: false,
   hasAdmin: false,
@@ -612,7 +613,14 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'request' && <RequestView onCreateRequest={handleCreateRequest} />}
+        {activeTab === 'request' && (
+          <RequestView
+            currentUser={currentUser}
+            onOpenAuthModal={openAuthModal}
+            onShowToast={showToast}
+            onCreateRequest={handleCreateRequest}
+          />
+        )}
 
         {activeTab === 'kartu' && (
           <KartuView

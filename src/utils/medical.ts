@@ -118,7 +118,24 @@ export function resolveCardSkinPalette(cardSkin: CardSkin, appTheme: ThemeMode) 
   };
 }
 
-export function exportDigitalCardPNG(donor: Donor, cardSkin: CardSkin, appTheme: ThemeMode): void {
+export function buildDonorQrPayload(donor: Donor): string {
+  return `NADIDONOR|${donor.id}|${donor.bloodType}|${donor.city}`;
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Image load failed'));
+    img.src = src;
+  });
+}
+
+export async function exportDigitalCardPNG(
+  donor: Donor,
+  cardSkin: CardSkin,
+  appTheme: ThemeMode
+): Promise<void> {
   const canvas = document.createElement('canvas');
   canvas.width = 1012;
   canvas.height = 638;
@@ -186,8 +203,8 @@ export function exportDigitalCardPNG(donor: Donor, cardSkin: CardSkin, appTheme:
   const dispName = donor.name.length > 26 ? `${donor.name.slice(0, 25)}...` : donor.name;
   ctx.fillText(dispName, 56, 380);
 
-  // Deterministic QR Matrix drawn directly onto canvas
-  const matrix = generateQRMatrix(`${donor.id}|${donor.bloodType}|${donor.nik}`);
+  // QR Box: try GarisKode PNG via /api/qr proxy, fall back cleanly to deterministic matrix
+  const qrPayload = buildDonorQrPayload(donor);
   const qrBoxSize = 188;
   const qrX = W - 244;
   const qrY = 234;
@@ -196,13 +213,31 @@ export function exportDigitalCardPNG(donor: Donor, cardSkin: CardSkin, appTheme:
   ctx.roundRect(qrX, qrY, qrBoxSize, qrBoxSize, 20);
   ctx.fill();
 
-  const pad = 14;
-  const cell = (qrBoxSize - pad * 2) / matrix.length;
-  ctx.fillStyle = '#0f172a';
-  for (let r = 0; r < matrix.length; r++) {
-    for (let c = 0; c < matrix.length; c++) {
-      if (matrix[r][c] === 1) {
-        ctx.fillRect(Math.floor(qrX + pad + c * cell), Math.floor(qrY + pad + r * cell), Math.ceil(cell), Math.ceil(cell));
+  const pad = 12;
+  let drawnRemoteQr = false;
+  try {
+    const params = new URLSearchParams({ data: qrPayload, size: '300', margin: '4' });
+    const qrImg = await loadImageElement(`/api/qr?${params.toString()}`);
+    ctx.drawImage(qrImg, qrX + pad, qrY + pad, qrBoxSize - pad * 2, qrBoxSize - pad * 2);
+    drawnRemoteQr = true;
+  } catch {
+    drawnRemoteQr = false;
+  }
+
+  if (!drawnRemoteQr) {
+    const matrix = generateQRMatrix(qrPayload);
+    const cell = (qrBoxSize - pad * 2) / matrix.length;
+    ctx.fillStyle = '#0f172a';
+    for (let r = 0; r < matrix.length; r++) {
+      for (let c = 0; c < matrix.length; c++) {
+        if (matrix[r][c] === 1) {
+          ctx.fillRect(
+            Math.floor(qrX + pad + c * cell),
+            Math.floor(qrY + pad + r * cell),
+            Math.ceil(cell),
+            Math.ceil(cell)
+          );
+        }
       }
     }
   }

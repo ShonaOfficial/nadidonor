@@ -6,11 +6,12 @@ const MAX_PENDING_STATES = 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_SESSIONS = 5000;
 
-export type OAuthProvider = 'google' | 'cloudflare';
+export type OAuthProvider = 'google';
 
 interface PendingStateEntry {
   nonceHash: string;
   provider: OAuthProvider;
+  redirectUri: string;
   expiresAt: number;
 }
 
@@ -43,22 +44,55 @@ export function getExpectedOrigin(): string {
   return new URL(getAppUrl()).origin;
 }
 
+const DEFAULT_CUSTOM_ORIGINS = [
+  'https://nadidonor.my.id',
+  'https://www.nadidonor.my.id',
+];
+
+export function getTrustedOrigins(): Set<string> {
+  const allowed = new Set<string>(DEFAULT_CUSTOM_ORIGINS);
+  const envAppUrl = process.env['APP_URL'];
+  if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
+    try {
+      allowed.add(new URL(envAppUrl.replace(/\/+$/, '')).origin);
+    } catch {
+      // ignore malformed APP_URL
+    }
+  }
+  const extra = process.env['ALLOWED_ORIGINS'] || '';
+  for (const item of extra.split(',')) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    try {
+      allowed.add(new URL(trimmed).origin);
+    } catch {
+      // ignore invalid entries
+    }
+  }
+  return allowed;
+}
+
+export function isTrustedOrigin(originStr: string): boolean {
+  try {
+    const parsed = new URL(originStr);
+    if (getTrustedOrigins().has(parsed.origin)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function isAllowedRequestOrigin(req: Request): boolean {
   const originHeader = req.headers.origin;
   if (!originHeader) return false;
 
-  const envAppUrl = process.env['APP_URL'];
-  if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
-    try {
-      if (originHeader === new URL(envAppUrl.replace(/\/+$/, '')).origin) {
-        return true;
-      }
-    } catch {
-      return false;
-    }
+  if (isTrustedOrigin(originHeader)) {
+    return true;
   }
 
-  // Fallback for local / preview dev when APP_URL is unset: verify exact Host / X-Forwarded-Host match
+  // Fallback for local / preview dev: verify exact Host / X-Forwarded-Host match
   const forwardedHost = req.headers['x-forwarded-host'];
   const host = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) || req.headers.host;
   if (!host) return false;
@@ -70,15 +104,43 @@ export function isAllowedRequestOrigin(req: Request): boolean {
   }
 }
 
-export function getRedirectUri(callbackPath: string): string {
-  return `${getAppUrl()}${callbackPath}`;
+export function resolveRequestOrigin(req: Request): string {
+  const originHeader = req.headers.origin;
+  if (originHeader && isTrustedOrigin(originHeader)) {
+    return new URL(originHeader).origin;
+  }
+
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const host = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) || req.headers.host;
+  if (host) {
+    const protoHeader = req.headers['x-forwarded-proto'];
+    const proto = (Array.isArray(protoHeader) ? protoHeader[0] : protoHeader) || req.protocol || 'https';
+    const candidate = `${proto}://${host}`;
+    if (isTrustedOrigin(candidate)) {
+      return new URL(candidate).origin;
+    }
+    if (host.startsWith('localhost') || host.startsWith('127.0.0.1')) {
+      return `http://${host}`;
+    }
+    return `https://${host}`;
+  }
+
+  return getExpectedOrigin();
+}
+
+export function getRedirectUri(callbackPath: string, req?: Request): string {
+  const base = req ? resolveRequestOrigin(req) : getAppUrl();
+  return `${base}${callbackPath}`;
 }
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function createOAuthState(provider: OAuthProvider): { state: string; nonce: string } {
+export function createOAuthState(
+  provider: OAuthProvider,
+  redirectUri: string
+): { state: string; nonce: string } {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (entry.expiresAt <= now) pendingStates.delete(key);
@@ -93,6 +155,7 @@ export function createOAuthState(provider: OAuthProvider): { state: string; nonc
   pendingStates.set(state, {
     nonceHash: sha256Hex(nonce),
     provider,
+    redirectUri,
     expiresAt: now + STATE_TTL_MS,
   });
   return { state, nonce };
@@ -102,20 +165,23 @@ export function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined,
   expectedProvider: OAuthProvider
-): boolean {
-  if (!incomingState || !cookieNonce) return false;
+): PendingStateEntry | null {
+  if (!incomingState || !cookieNonce) return null;
   const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
+  if (!entry) return null;
   pendingStates.delete(incomingState); // Single-use
-  if (entry.expiresAt <= Date.now()) return false;
-  if (entry.provider !== expectedProvider) return false;
+  if (entry.expiresAt <= Date.now()) return null;
+  if (entry.provider !== expectedProvider) return null;
 
   const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
   const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
+  if (
+    expectedBuf.length !== actualBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, actualBuf)
+  ) {
+    return null;
+  }
+  return entry;
 }
 
 export function saveSession(userId: string, provider: OAuthProvider | 'email'): string {
@@ -175,7 +241,12 @@ export function sanitizeAvatarUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (trimmed === '') return '';
-  if (trimmed.length > 320_000) return null;
+  if (trimmed.length > 520_000) return null;
+
+  // Allow internal Cloudflare D1 media route URLs
+  if (/^\/api\/media\/[a-zA-Z0-9_-]{8,64}$/.test(trimmed)) {
+    return trimmed;
+  }
 
   // Allow safe base64 PNG/JPEG/WEBP data URLs from resized profile photo uploads
   if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {

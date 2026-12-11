@@ -2,7 +2,7 @@ export type ThemeMode = 'glass' | 'neon' | 'neumorph';
 export type CardSkin = 'sync' | 'crimson' | 'obsidian' | 'platinum';
 export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'akun' | 'admin';
 
-export type AuthProvider = 'google' | 'cloudflare' | 'email';
+export type AuthProvider = 'google' | 'email';
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
 
@@ -26,11 +26,23 @@ export interface AuthUser {
 
 export interface AuthConfig {
   googleConfigured: boolean;
-  cloudflareOAuthConfigured: boolean;
+  d1Configured: boolean;
+  qrConfigured: boolean;
   turnstileSiteKey: string;
   turnstileEnforced: boolean;
   hasAdmin: boolean;
   adminPasscodeEnvConfigured: boolean;
+}
+
+export interface MediaAssetSummary {
+  id: string;
+  ownerUserId: string;
+  purpose: 'avatar' | 'request_doc' | 'general';
+  filename: string;
+  mimeType: string;
+  byteSize: number;
+  url: string;
+  createdAt: string;
 }
 
 export interface AuditLogEntry {
@@ -99,6 +111,7 @@ export interface BloodRequest {
   contactName: string;
   contactPhone: string;
   notes: string;
+  attachmentUrl?: string;
   timeLabel: string;
   createdAt?: string;
   pledges?: DonorPledge[];

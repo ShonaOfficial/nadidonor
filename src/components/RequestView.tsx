@@ -1,7 +1,19 @@
-import React, { useState } from 'react';
-import type { AboGroup, BloodComponent, BloodRequest, BloodType, RhFactor, UrgencyLevel } from '../types/nadidonor';
+import React, { useRef, useState } from 'react';
+import type {
+  AboGroup,
+  AuthUser,
+  BloodComponent,
+  BloodRequest,
+  BloodType,
+  RhFactor,
+  UrgencyLevel,
+} from '../types/nadidonor';
+import { uploadMediaToServer } from '../utils/mediaUpload';
 
 interface RequestViewProps {
+  currentUser: AuthUser | null;
+  onOpenAuthModal: (mode?: 'login' | 'register') => void;
+  onShowToast: (title: string, message: string, isError?: boolean) => void;
   onCreateRequest: (req: Omit<BloodRequest, 'id' | 'bagsFulfilled' | 'timeLabel' | 'pledges'>) => void;
 }
 
@@ -11,7 +23,12 @@ const HOSPITAL_PRESETS = [
   { hospital: 'RS Santo Antonius', city: 'Kota Pontianak', ward: 'Penyakit Dalam / Ruang 204' },
 ];
 
-export const RequestView: React.FC<RequestViewProps> = ({ onCreateRequest }) => {
+export const RequestView: React.FC<RequestViewProps> = ({
+  currentUser,
+  onOpenAuthModal,
+  onShowToast,
+  onCreateRequest,
+}) => {
   const [patientName, setPatientName] = useState('');
   const [patientAge, setPatientAge] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
@@ -28,6 +45,30 @@ export const RequestView: React.FC<RequestViewProps> = ({ onCreateRequest }) => 
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [notes, setNotes] = useState('');
+  const [attachmentUrl, setAttachmentUrl] = useState('');
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleAttachmentChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingAttachment(true);
+    try {
+      const res = await uploadMediaToServer({ file, purpose: 'request_doc', maxDim: 1024 });
+      setAttachmentUrl(res.url);
+      onShowToast(
+        'Lampiran Tersimpan',
+        res.storage === 'cloudflare-d1'
+          ? 'Foto lampiran berhasil disimpan di Cloudflare D1.'
+          : 'Foto lampiran berhasil diunggah.'
+      );
+    } catch (err) {
+      onShowToast('Gagal Mengunggah', err instanceof Error ? err.message : 'Coba file gambar lain.', true);
+    } finally {
+      setUploadingAttachment(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,6 +89,7 @@ export const RequestView: React.FC<RequestViewProps> = ({ onCreateRequest }) => 
       contactName: contactName.trim(),
       contactPhone: contactPhone.trim(),
       notes: notes.trim(),
+      attachmentUrl: attachmentUrl || undefined,
     });
 
     // Reset form
@@ -67,6 +109,7 @@ export const RequestView: React.FC<RequestViewProps> = ({ onCreateRequest }) => 
     setContactName('');
     setContactPhone('');
     setNotes('');
+    setAttachmentUrl('');
   };
 
   return (
@@ -346,6 +389,68 @@ export const RequestView: React.FC<RequestViewProps> = ({ onCreateRequest }) => 
                 className="w-full rounded-xl px-3.5 py-2 text-sm field-control"
               />
             </div>
+          </div>
+
+          <div className="mt-3.5 surface-inset rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {attachmentUrl && (
+                <img
+                  src={attachmentUrl}
+                  alt="Lampiran permintaan darah"
+                  className="w-11 h-11 rounded-xl object-cover shrink-0 border"
+                  style={{ borderColor: 'var(--border-control)' }}
+                />
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold">
+                  Lampiran Foto Surat Permintaan / Resep RS (Opsional)
+                </p>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Disimpan di Cloudflare D1 agar pendonor dapat memverifikasi dokumen dengan cepat.
+                </p>
+              </div>
+            </div>
+
+            {currentUser ? (
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => void handleAttachmentChange(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingAttachment}
+                  onClick={() => fileRef.current?.click()}
+                  className="btn-tactile min-h-0 px-3.5 py-2 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                >
+                  {uploadingAttachment
+                    ? 'Mengunggah...'
+                    : attachmentUrl
+                      ? 'Ganti Foto'
+                      : 'Unggah Foto Lampiran'}
+                </button>
+                {attachmentUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setAttachmentUrl('')}
+                    className="btn-tactile min-h-0 px-3 py-2 rounded-xl text-xs font-bold"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenAuthModal('login')}
+                className="btn-tactile min-h-0 px-3.5 py-2 rounded-xl text-xs font-extrabold shrink-0"
+              >
+                Masuk untuk Unggah Foto
+              </button>
+            )}
           </div>
         </div>
 

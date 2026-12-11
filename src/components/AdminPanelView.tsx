@@ -6,6 +6,7 @@ import type {
   BloodRequest,
   BloodStockItem,
   BloodType,
+  MediaAssetSummary,
   TabId,
   UrgencyLevel,
 } from '../types/nadidonor';
@@ -36,6 +37,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [subTab, setSubTab] = useState<AdminSubTab>('users');
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [mediaAssets, setMediaAssets] = useState<MediaAssetSummary[]>([]);
+  const [d1Active, setD1Active] = useState(authConfig.d1Configured);
   const [donorsCount, setDonorsCount] = useState(0);
   const [bookingsCount, setBookingsCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -55,11 +58,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       const data = (await resp.json()) as {
         users: AuthUser[];
         auditLogs: AuditLogEntry[];
+        mediaAssets?: MediaAssetSummary[];
+        d1Configured?: boolean;
         donorsCount: number;
         bookingsCount: number;
       };
       setUsers(data.users || []);
       setAuditLogs(data.auditLogs || []);
+      setMediaAssets(data.mediaAssets || []);
+      setD1Active(Boolean(data.d1Configured));
       setDonorsCount(data.donorsCount || 0);
       setBookingsCount(data.bookingsCount || 0);
     } catch {
@@ -95,7 +102,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </span>
         <h1 className="fluid-h1 font-extrabold mt-3">Khusus Administrator NadiDonor</h1>
         <p className="text-sm mt-2" style={{ color: 'var(--text-secondary)' }}>
-          Anda harus masuk menggunakan akun Administrator untuk mengelola pengguna, moderasi stok &amp; permintaan darah, serta konfigurasi OAuth.
+          Anda harus masuk menggunakan akun Administrator untuk mengelola pengguna, media Cloudflare D1, serta moderasi stok &amp; permintaan darah.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
           <button
@@ -158,6 +165,24 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       void loadOverview();
     } catch {
       onShowToast('Kesalahan Jaringan', 'Gagal menghapus pengguna.', true);
+    }
+  };
+
+  const handleDeleteMedia = async (mediaId: string) => {
+    try {
+      const resp = await fetch(`/api/media/${encodeURIComponent(mediaId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        onShowToast('Gagal Menghapus Media', 'Tidak dapat menghapus aset media.', true);
+        return;
+      }
+      setMediaAssets((prev) => prev.filter((m) => m.id !== mediaId));
+      onShowToast('Media Dihapus', `Berkas ${mediaId} dihapus dari penyimpanan.`);
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menghapus media.', true);
     }
   };
 
@@ -244,7 +269,6 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const googleCallbackHere = `${currentOrigin}/auth/callback/google`;
-  const cloudflareCallbackHere = `${currentOrigin}/auth/callback/cloudflare`;
 
   return (
     <div className="space-y-5">
@@ -257,7 +281,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             </span>
             <h1 className="fluid-h1 font-extrabold mt-1">Pusat Kendali NadiDonor</h1>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-              Kelola pengguna Google/Cloudflare/Email, moderasi permintaan darah darurat, dan audit keamanan sistem.
+              Kelola pengguna Google/Email, penyimpanan Cloudflare D1 &amp; media foto, serta moderasi permintaan darah darurat.
             </p>
           </div>
           <button
@@ -284,9 +308,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </div>
           <div className="surface-inset rounded-2xl p-3.5">
             <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
-              Permintaan Bursa
+              Foto &amp; Media D1
             </p>
-            <p className="text-xl font-extrabold mt-1 tabular-nums">{requests.length}</p>
+            <p className="text-xl font-extrabold mt-1 tabular-nums">{mediaAssets.length}</p>
           </div>
           <div className="surface-inset rounded-2xl p-3.5">
             <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
@@ -301,7 +325,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           {[
             { id: 'users' as const, label: 'Pengguna & Akses' },
             { id: 'moderation' as const, label: 'Stok & Moderasi' },
-            { id: 'integrations' as const, label: 'Google / Cloudflare & Audit' },
+            { id: 'integrations' as const, label: 'Cloudflare D1, Media & Audit' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -574,76 +598,216 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
       )}
 
-      {/* Sub-tab 3: Google / Cloudflare OAuth Config & Audit Log */}
+      {/* Sub-tab 3: Cloudflare D1, Google OAuth, GarisKode QR, Media Assets & Audit Log */}
       {subTab === 'integrations' && (
-        <div className="grid grid-cols-1 desk:grid-cols-12 gap-5">
-          <section className="desk:col-span-5 surface-card rounded-3xl p-5 sm:p-6 space-y-3">
-            <h2 className="fluid-h2 font-extrabold">Integrasi Google &amp; Cloudflare</h2>
-            <div className="space-y-2.5 text-xs">
-              <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
-                <span className="font-bold">Google OAuth 2.0</span>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                    authConfig.googleConfigured ? 'pill-ok' : 'pill-warn'
-                  }`}
-                >
-                  {authConfig.googleConfigured ? 'Terhubung' : 'Belum Diset'}
-                </span>
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 desk:grid-cols-12 gap-5">
+            <section className="desk:col-span-5 surface-card rounded-3xl p-5 sm:p-6 space-y-3">
+              <h2 className="fluid-h2 font-extrabold">Konsol, URI &amp; Integrasi</h2>
+              <div className="space-y-2.5 text-xs">
+                <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
+                  <span className="font-bold">Cloudflare D1 Database &amp; Media</span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      d1Active ? 'pill-ok' : 'pill-warn'
+                    }`}
+                  >
+                    {d1Active ? 'Terhubung D1' : 'Fallback Lokal'}
+                  </span>
+                </div>
+                <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
+                  <span className="font-bold">Google OAuth 2.0</span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      authConfig.googleConfigured ? 'pill-ok' : 'pill-warn'
+                    }`}
+                  >
+                    {authConfig.googleConfigured ? 'Terhubung' : 'Belum Diset'}
+                  </span>
+                </div>
+                <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
+                  <span className="font-bold">GarisKode QR API</span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      authConfig.qrConfigured ? 'pill-ok' : 'pill-warn'
+                    }`}
+                  >
+                    {authConfig.qrConfigured ? 'Aktif (API)' : 'Fallback SVG'}
+                  </span>
+                </div>
+                <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
+                  <span className="font-bold">Cloudflare Turnstile (Opsional)</span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      authConfig.turnstileEnforced ? 'pill-ok' : 'surface-card'
+                    }`}
+                  >
+                    {authConfig.turnstileEnforced ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
               </div>
-              <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
-                <span className="font-bold">Cloudflare Access OIDC</span>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                    authConfig.cloudflareOAuthConfigured ? 'pill-ok' : 'pill-warn'
-                  }`}
-                >
-                  {authConfig.cloudflareOAuthConfigured ? 'Terhubung' : 'Belum Diset'}
-                </span>
+
+              <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-extrabold">1. Konsol Cloudflare (D1 &amp; Turnstile)</p>
+                  <a
+                    href="https://dash.cloudflare.com/?to=/:account/workers-and-pages/d1"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-extrabold underline"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Buka Cloudflare D1 ↗
+                  </a>
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Isi di Settings &gt; Secrets: <code>CLOUDFLARE_ACCOUNT_ID</code>, <code>CLOUDFLARE_D1_DATABASE_ID</code>, dan <code>CLOUDFLARE_API_TOKEN</code>.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href="https://dash.cloudflare.com/profile/api-tokens"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
+                  >
+                    Buat API Token ↗
+                  </a>
+                  <a
+                    href="https://dash.cloudflare.com/?to=/:account/turnstile"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
+                  >
+                    Turnstile Widget ↗
+                  </a>
+                </div>
               </div>
-              <div className="surface-inset rounded-2xl p-3 flex items-center justify-between gap-2">
-                <span className="font-bold">Cloudflare Turnstile</span>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                    authConfig.turnstileEnforced ? 'pill-ok' : 'pill-warn'
-                  }`}
-                >
-                  {authConfig.turnstileEnforced ? 'Wajib Server' : 'Pratinjau'}
-                </span>
+
+              <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-extrabold">2. Google Cloud Console (OAuth URI)</p>
+                  <a
+                    href="https://console.cloud.google.com/apis/credentials"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-extrabold underline"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Google Credentials ↗
+                  </a>
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[10px] font-bold block" style={{ color: 'var(--text-muted)' }}>
+                    Authorized JavaScript Origin:
+                  </span>
+                  <code className="block text-[11px] break-all font-mono" style={{ color: 'var(--text-secondary)' }}>
+                    {currentOrigin}
+                  </code>
+                  <span className="text-[10px] font-bold block pt-1" style={{ color: 'var(--text-muted)' }}>
+                    Authorized Redirect URI:
+                  </span>
+                  <code className="block text-[11px] break-all font-mono" style={{ color: 'var(--text-secondary)' }}>
+                    {googleCallbackHere}
+                  </code>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onCopyText(currentOrigin, 'Origin URL Disalin')}
+                    className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
+                  >
+                    Salin Origin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCopyText(googleCallbackHere, 'Callback Google Disalin')}
+                    className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
+                  >
+                    Salin Redirect URI
+                  </button>
+                  <a
+                    href="https://console.cloud.google.com/apis/consent"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
+                  >
+                    Consent Screen ↗
+                  </a>
+                </div>
               </div>
-            </div>
 
-            <div className="surface-inset rounded-2xl p-3.5 space-y-2">
-              <p className="text-[11px] font-extrabold">Redirect URI Google OAuth</p>
-              <code className="block text-[11px] break-all font-mono" style={{ color: 'var(--text-secondary)' }}>
-                {googleCallbackHere}
-              </code>
-              <button
-                type="button"
-                onClick={() => onCopyText(googleCallbackHere, 'Callback Google Disalin')}
-                className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
-              >
-                Salin Callback Google
-              </button>
-            </div>
+              <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-extrabold">3. Konsol GarisKode QR API</p>
+                  <a
+                    href="https://gariskode.my.id"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-extrabold underline"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Buka GarisKode ↗
+                  </a>
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Tambahkan secret <code>GARISKODE_API_KEY</code> di Settings &gt; Secrets agar kartu digital memakai QR PNG GarisKode melalui proxy <code>/api/qr</code>.
+                </p>
+              </div>
+            </section>
 
-            <div className="surface-inset rounded-2xl p-3.5 space-y-2">
-              <p className="text-[11px] font-extrabold">Redirect URI Cloudflare Access OIDC</p>
-              <code className="block text-[11px] break-all font-mono" style={{ color: 'var(--text-secondary)' }}>
-                {cloudflareCallbackHere}
-              </code>
-              <button
-                type="button"
-                onClick={() => onCopyText(cloudflareCallbackHere, 'Callback Cloudflare Disalin')}
-                className="btn-tactile min-h-0 px-3 py-1 rounded-lg text-[11px] font-extrabold"
-              >
-                Salin Callback Cloudflare
-              </button>
-            </div>
-          </section>
+            <section className="desk:col-span-7 surface-card rounded-3xl p-5 sm:p-6">
+              <h2 className="fluid-h2 font-extrabold mb-3">
+                Media Foto Tersimpan ({mediaAssets.length})
+              </h2>
+              {mediaAssets.length === 0 ? (
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Belum ada foto profil atau lampiran permintaan darah yang diunggah ke penyimpanan D1.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[390px] overflow-y-auto pr-1">
+                  {mediaAssets.map((m) => (
+                    <div key={m.id} className="surface-inset rounded-2xl p-3 flex items-center gap-3">
+                      <img
+                        src={m.url}
+                        alt={m.filename}
+                        className="w-12 h-12 rounded-xl object-cover shrink-0 border"
+                        style={{ borderColor: 'var(--border-control)' }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-extrabold truncate">{m.filename}</p>
+                        <p className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {m.purpose} · {Math.max(1, Math.round(m.byteSize / 1024))} KB
+                        </p>
+                        <div className="flex items-center gap-2 mt-1">
+                          <a
+                            href={m.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[10px] font-extrabold underline"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            Buka
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteMedia(m.id)}
+                            className="text-[10px] font-extrabold"
+                            style={{ color: 'var(--crit-text)' }}
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
 
-          <section className="desk:col-span-7 surface-card rounded-3xl p-5 sm:p-6">
+          <section className="surface-card rounded-3xl p-5 sm:p-6">
             <h2 className="fluid-h2 font-extrabold mb-3">Log Aktivitas &amp; Keamanan ({auditLogs.length})</h2>
-            <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
               {auditLogs.length === 0 ? (
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                   Belum ada log aktivitas tercatat.

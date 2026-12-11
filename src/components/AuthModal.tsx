@@ -47,7 +47,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [phone, setPhone] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [oauthLoading, setOauthLoading] = useState<'google' | 'cloudflare' | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const turnstileRef = useRef<HTMLDivElement | null>(null);
@@ -63,14 +63,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   }, [open, initialMode]);
 
-  // Cleanup popup pollers on unmount
   useEffect(() => {
     return () => {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
     };
   }, []);
 
-  // Load and render real Cloudflare Turnstile widget if site key is configured
+  // Load Cloudflare Turnstile only when VITE_CLOUDFLARE_TURNSTILE_SITE_KEY is configured
   useEffect(() => {
     if (!open || !authConfig.turnstileSiteKey || !turnstileRef.current) return;
 
@@ -124,7 +123,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     };
   }, [open, authConfig.turnstileSiteKey, mode]);
 
-  // Listen for OAuth completion message from popup window
   useEffect(() => {
     if (!open) return;
 
@@ -139,7 +137,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           return true;
         }
       } catch {
-        // ignore transient network check
+        // ignore transient check
       }
       return false;
     };
@@ -155,15 +153,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           clearInterval(pollTimerRef.current);
           pollTimerRef.current = null;
         }
-        setOauthLoading(null);
+        setGoogleLoading(false);
         void verifySession();
       } else if (payload.type === 'OAUTH_AUTH_ERROR') {
         if (pollTimerRef.current) {
           clearInterval(pollTimerRef.current);
           pollTimerRef.current = null;
         }
-        setOauthLoading(null);
-        setErrorMsg(payload.error || 'Autentikasi OAuth dibatalkan atau gagal.');
+        setGoogleLoading(false);
+        setErrorMsg(payload.error || 'Autentikasi Google dibatalkan atau gagal.');
       }
     };
 
@@ -173,30 +171,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   if (!open) return null;
 
-  const startOAuthPopup = async (provider: 'google' | 'cloudflare') => {
+  const startGoogleOAuth = async () => {
     setErrorMsg('');
-    setOauthLoading(provider);
+    setGoogleLoading(true);
 
     try {
-      const resp = await fetch(`/api/auth/${provider}/url`, { credentials: 'include' });
+      const resp = await fetch('/api/auth/google/url', { credentials: 'include' });
       const data = (await resp.json()) as { url?: string; error?: string };
       if (!resp.ok || !data.url) {
-        setOauthLoading(null);
-        setErrorMsg(
-          data.error ||
-            `Konfigurasi ${provider === 'google' ? 'Google OAuth' : 'Cloudflare Access'} belum tersedia.`
-        );
+        setGoogleLoading(false);
+        setErrorMsg(data.error || 'Google OAuth belum dikonfigurasi di Settings > Secrets.');
         return;
       }
 
       const popup = window.open(
         data.url,
-        `nadidonor-oauth-${provider}`,
+        'nadidonor-oauth-google',
         'width=520,height=640,scrollbars=yes,resizable=yes'
       );
 
       if (!popup) {
-        setOauthLoading(null);
+        setGoogleLoading(false);
         setErrorMsg('Popup login diblokir oleh browser. Izinkan popup untuk melanjutkan.');
         return;
       }
@@ -209,7 +204,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             clearInterval(pollTimerRef.current);
             pollTimerRef.current = null;
           }
-          setOauthLoading(null);
+          setGoogleLoading(false);
           try {
             const statusResp = await fetch('/api/auth/status', { credentials: 'include' });
             const statusData = (await statusResp.json()) as {
@@ -226,8 +221,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
       }, 500);
     } catch {
-      setOauthLoading(null);
-      setErrorMsg('Gagal menghubungi server autentikasi.');
+      setGoogleLoading(false);
+      setErrorMsg('Gagal menghubungi server autentikasi Google.');
     }
   };
 
@@ -235,8 +230,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
-    if (!turnstileToken) {
-      setErrorMsg('Selesaikan verifikasi keamanan Cloudflare Turnstile terlebih dahulu.');
+    if (authConfig.turnstileEnforced && !turnstileToken) {
+      setErrorMsg('Selesaikan verifikasi Cloudflare Turnstile terlebih dahulu.');
       return;
     }
 
@@ -285,7 +280,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <p className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
-              Akun NadiDonor · Single Sign-On
+              Akun NadiDonor · Google &amp; Cloudflare D1
             </p>
             <h3 className="text-lg font-extrabold mt-0.5">
               {mode === 'login' ? 'Masuk ke Akun Anda' : 'Daftar Akun Pendonor Baru'}
@@ -334,62 +329,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        {/* OAuth Providers: Google & Cloudflare */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
-          <button
-            type="button"
-            onClick={() => void startOAuthPopup('google')}
-            disabled={oauthLoading !== null}
-            className="btn-tactile rounded-2xl px-3.5 py-2.5 text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-60"
-          >
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-              <path
-                fill="#EA4335"
-                d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"
-              />
-            </svg>
-            <span>
-              {oauthLoading === 'google'
-                ? 'Menghubungkan Google...'
-                : mode === 'register'
-                  ? 'Daftar dengan Google'
-                  : 'Masuk dengan Google'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void startOAuthPopup('cloudflare')}
-            disabled={oauthLoading !== null}
-            className="btn-tactile rounded-2xl px-3.5 py-2.5 text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-60"
-          >
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M16.9 16.5H6.2a3.7 3.7 0 01-.5-7.36A5 5 0 0115.4 8a4.2 4.2 0 014.4 4.1 3.4 3.4 0 01-2.9 4.4z"
-                fill="#F38020"
-              />
-            </svg>
-            <span>
-              {oauthLoading === 'cloudflare'
-                ? 'Menghubungkan Cloudflare...'
-                : mode === 'register'
-                  ? 'Daftar via Cloudflare'
-                  : 'Masuk via Cloudflare'}
-            </span>
-          </button>
-        </div>
-
-        {(!authConfig.googleConfigured || !authConfig.cloudflareOAuthConfigured) && (
-          <div className="surface-inset rounded-2xl p-3 mb-4 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            <span className="font-extrabold">Status SSO: </span>
-            Google OAuth ({authConfig.googleConfigured ? 'Siap' : 'Perlu GOOGLE_CLIENT_ID & SECRET'}) · Cloudflare Access ({authConfig.cloudflareOAuthConfigured ? 'Siap' : 'Perlu CLOUDFLARE_TEAM_DOMAIN & CLIENT'}). Detail URL callback tersedia di Admin Panel.
-          </div>
-        )}
+        {/* Google OAuth Button */}
+        <button
+          type="button"
+          onClick={() => void startGoogleOAuth()}
+          disabled={googleLoading}
+          className="btn-tactile w-full rounded-2xl px-4 py-2.5 text-xs font-extrabold flex items-center justify-center gap-2.5 mb-3 disabled:opacity-60"
+        >
+          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+            <path
+              fill="#EA4335"
+              d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"
+            />
+          </svg>
+          <span>
+            {googleLoading
+              ? 'Menghubungkan Google...'
+              : mode === 'register'
+                ? 'Daftar dengan Akun Google'
+                : 'Masuk dengan Akun Google'}
+          </span>
+        </button>
 
         <div className="flex items-center gap-3 my-3">
           <div className="h-px flex-1" style={{ background: 'var(--border-control)' }} />
           <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            atau Email &amp; Cloudflare Turnstile
+            atau Email &amp; Kata Sandi
           </span>
           <div className="h-px flex-1" style={{ background: 'var(--border-control)' }} />
         </div>
@@ -492,54 +457,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          {/* Cloudflare Turnstile Anti-Bot Verification */}
-          <div className="surface-inset rounded-2xl p-3">
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-[11px] font-extrabold flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-amber-500" />
-                Perlindungan Cloudflare Turnstile
-              </span>
-              <span className="text-[10px] font-bold" style={{ color: 'var(--text-muted)' }}>
-                {authConfig.turnstileEnforced ? 'Mode Produksi' : 'Mode Pratinjau'}
-              </span>
-            </div>
-
-            {authConfig.turnstileSiteKey ? (
+          {/* Render real Cloudflare Turnstile widget only when Site Key is configured */}
+          {authConfig.turnstileSiteKey && (
+            <div className="surface-inset rounded-2xl p-3">
               <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
-            ) : (
-              <button
-                type="button"
-                onClick={() =>
-                  setTurnstileToken((prev) => (prev ? '' : 'cf-turnstile-preview-verified'))
-                }
-                className="w-full rounded-xl px-3 py-2.5 border text-left flex items-center justify-between gap-2 transition"
-                style={{
-                  background: 'var(--surface-strong)',
-                  borderColor: turnstileToken ? 'var(--ok-text)' : 'var(--border-control)',
-                }}
-              >
-                <span className="flex items-center gap-2.5 text-xs font-bold">
-                  <span
-                    className="w-5 h-5 rounded-md border flex items-center justify-center text-white text-xs font-extrabold"
-                    style={{
-                      background: turnstileToken ? 'var(--ok-text)' : 'transparent',
-                      borderColor: turnstileToken ? 'var(--ok-text)' : 'var(--border-control)',
-                    }}
-                  >
-                    {turnstileToken ? '✓' : ''}
-                  </span>
-                  <span>
-                    {turnstileToken
-                      ? 'Terverifikasi oleh Cloudflare Turnstile'
-                      : 'Klik untuk verifikasi manusia (Turnstile)'}
-                  </span>
-                </span>
-                <span className="text-[10px] font-extrabold" style={{ color: '#F38020' }}>
-                  Cloudflare
-                </span>
-              </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <button
             type="submit"

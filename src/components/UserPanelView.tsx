@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BLOOD_TYPES } from '../data/constants';
 import type { AuthConfig, AuthUser, BloodType, BookingTicket, Donor, TabId } from '../types/nadidonor';
+import { uploadMediaToServer } from '../utils/mediaUpload';
 
 interface UserPanelViewProps {
   user: AuthUser | null;
@@ -16,40 +17,9 @@ interface UserPanelViewProps {
 }
 
 const PROVIDER_LABELS: Record<AuthUser['provider'], string> = {
-  google: 'Google Account',
-  cloudflare: 'Cloudflare Access',
-  email: 'Email & Turnstile',
+  google: 'Akun Google',
+  email: 'Email & Kata Sandi',
 };
-
-function resizeAvatarToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format gambar tidak valid.'));
-      img.onload = () => {
-        const maxDim = 256;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const width = Math.max(1, Math.round(img.width * scale));
-        const height = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas tidak didukung browser ini.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-        resolve(dataUrl);
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 export const UserPanelView: React.FC<UserPanelViewProps> = ({
   user,
@@ -68,6 +38,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   const [phone, setPhone] = useState(user?.phone || '');
   const [city, setCity] = useState(user?.city || 'Kab. Landak');
   const [bloodType, setBloodType] = useState<BloodType>(user?.bloodType || 'O+');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [claimPasscode, setClaimPasscode] = useState('');
@@ -103,7 +74,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
         </div>
         <h1 className="fluid-h1 font-extrabold">Panel Pengguna NadiDonor</h1>
         <p className="text-sm mt-2 max-w-md mx-auto" style={{ color: 'var(--text-secondary)' }}>
-          Masuk atau daftar menggunakan Google, Cloudflare, atau Email untuk mengelola nama, foto profil, kartu donor tertaut, serta akses sistem.
+          Masuk atau daftar menggunakan Google atau Email untuk mengelola nama, foto profil (tersimpan di Cloudflare D1), kartu donor tertaut, serta akses akun.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3 mt-6">
           <button
@@ -136,21 +107,20 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      onShowToast('Format Tidak Didukung', 'Pilih foto berformat PNG, JPEG, atau WEBP.', true);
-      return;
-    }
+    setUploadingPhoto(true);
     try {
-      const compressed = await resizeAvatarToDataUrl(file);
-      if (compressed.length > 320_000) {
-        onShowToast('Ukuran Foto Terlalu Besar', 'Silakan pilih foto dengan resolusi lebih kecil.', true);
-        return;
-      }
-      setAvatarUrl(compressed);
-      onShowToast('Foto Siap Disimpan', 'Klik Simpan Perubahan Profil untuk menerapkan foto baru.');
+      const uploaded = await uploadMediaToServer({ file, purpose: 'avatar', maxDim: 320 });
+      setAvatarUrl(uploaded.url);
+      onShowToast(
+        'Foto Terunggah',
+        uploaded.storage === 'cloudflare-d1'
+          ? 'Foto tersimpan ke Cloudflare D1. Klik Simpan Perubahan Profil.'
+          : 'Foto terunggah. Klik Simpan Perubahan Profil untuk menerapkan.'
+      );
     } catch (err) {
-      onShowToast('Gagal Memuat Foto', err instanceof Error ? err.message : 'Coba file gambar lain.', true);
+      onShowToast('Gagal Mengunggah Foto', err instanceof Error ? err.message : 'Coba gambar lain.', true);
     } finally {
+      setUploadingPhoto(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -276,7 +246,6 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
             </div>
           </div>
 
-          {/* Stats / Linked Card */}
           <div className="grid grid-cols-2 gap-2.5 mt-5">
             <div className="surface-inset rounded-2xl p-3">
               <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
@@ -332,7 +301,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
           </button>
         </div>
 
-        {/* Admin Claim Card (visible for non-admins during first-run setup or when ADMIN_PASSCODE exists) */}
+        {/* Admin Claim Card */}
         {user.role !== 'admin' && (!authConfig.hasAdmin || authConfig.adminPasscodeEnvConfigured) && (
           <div className="surface-card rounded-3xl p-5 sm:p-6">
             <h2 className="fluid-h2 font-extrabold">Aktivasi Akses Admin</h2>
@@ -363,20 +332,22 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
         )}
       </aside>
 
-      {/* Right Column: Profile Name & Photo Editor */}
+      {/* Right Column: Profile Name & Photo Editor (Cloudflare D1 Media) */}
       <div className="desk:col-span-7">
         <div className="surface-card rounded-3xl p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h2 className="fluid-h1 font-extrabold">Edit Nama &amp; Foto Profil</h2>
               <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                Perubahan akan langsung tersimpan ke akun Anda dan dipakai di seluruh aplikasi.
+                Foto yang diunggah disimpan ke penyimpanan media {authConfig.d1Configured ? 'Cloudflare D1' : 'Server Lokal'}.
               </p>
             </div>
+            <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${authConfig.d1Configured ? 'pill-ok' : 'pill-warn'}`}>
+              {authConfig.d1Configured ? 'Cloudflare D1 Aktif' : 'Mode Pratinjau Lokal'}
+            </span>
           </div>
 
           <form onSubmit={handleSaveProfile} className="space-y-4">
-            {/* Photo Upload + URL Editor */}
             <div className="surface-inset rounded-2xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -402,7 +373,7 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
                   <div>
                     <p className="text-xs font-extrabold">Foto Profil</p>
                     <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      PNG, JPEG, atau WEBP (otomatis dioptimalkan ke 256×256 px)
+                      PNG, JPEG, atau WEBP (dioptimalkan otomatis &amp; disimpan ke D1)
                     </p>
                   </div>
                 </div>
@@ -412,15 +383,16 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
                     ref={fileInputRef}
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
-                    onChange={handleFileChange}
+                    onChange={(e) => void handleFileChange(e)}
                     className="hidden"
                   />
                   <button
                     type="button"
+                    disabled={uploadingPhoto}
                     onClick={() => fileInputRef.current?.click()}
-                    className="btn-tactile px-3.5 py-2 rounded-xl text-xs font-extrabold"
+                    className="btn-tactile px-3.5 py-2 rounded-xl text-xs font-extrabold disabled:opacity-60"
                   >
-                    Unggah Foto
+                    {uploadingPhoto ? 'Mengunggah...' : 'Unggah Foto'}
                   </button>
                   {avatarUrl && (
                     <button
@@ -436,13 +408,13 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
 
               <div>
                 <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Atau Tautan Foto HTTPS
+                  URL Foto (Otomatis terisi saat unggah, atau isi tautan HTTPS)
                 </label>
                 <input
-                  type="url"
-                  value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
+                  type="text"
+                  value={avatarUrl}
                   onChange={(e) => setAvatarUrl(e.target.value)}
-                  placeholder={avatarUrl.startsWith('data:') ? 'Foto unggahan lokal aktif (tersimpan aman)' : 'https://...'}
+                  placeholder="/api/media/MED-... atau https://..."
                   className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-semibold"
                 />
               </div>

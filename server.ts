@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer as createViteServer } from 'vite';
+import { isD1Configured } from './server/d1Client.ts';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
@@ -22,10 +23,17 @@ import {
 } from './server/oauthHelpers.ts';
 import {
   appendAuditLog,
+  deleteMediaAsset,
+  deleteUserInD1,
+  getMediaAsset,
+  hydrateStoreFromD1,
+  listMediaAssets,
   loadStore,
+  saveMediaAsset,
   saveStore,
   toPublicUser,
   type AuthProvider,
+  type MediaPurpose,
   type ServerUser,
 } from './server/store.ts';
 import {
@@ -41,7 +49,7 @@ dotenv.config();
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '1.5mb' }));
 app.use(cookieParser());
 
 const BASE_COOKIE_OPTIONS = {
@@ -105,8 +113,8 @@ function requireAdmin(req: Request, res: Response, next: NextFunction): void {
 async function verifyTurnstileToken(token: string | undefined, remoteIp?: string): Promise<boolean> {
   const secret = process.env['CLOUDFLARE_TURNSTILE_SECRET_KEY'];
   if (!secret) {
-    // When Turnstile secret is not configured in preview, require explicit non-empty client verification marker
-    return typeof token === 'string' && token.length >= 8;
+    // Turnstile is optional unless CLOUDFLARE_TURNSTILE_SECRET_KEY is configured
+    return true;
   }
   if (!token) return false;
 
@@ -186,37 +194,41 @@ function upsertOAuthUser(params: {
   return user;
 }
 
-function normalizeCloudflareTeamDomain(raw: string | undefined): string | null {
-  if (!raw) return null;
-  try {
-    const withScheme = raw.startsWith('http') ? raw : `https://${raw}`;
-    const parsed = new URL(withScheme);
-    if (parsed.protocol !== 'https:') return null;
-    if (
-      parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1' ||
-      parsed.hostname.endsWith('.local')
-    ) {
-      return null;
-    }
-    return parsed.origin;
-  } catch {
-    return null;
+function verifyImageMagicBytes(
+  buffer: Buffer,
+  declaredMime: 'image/png' | 'image/jpeg' | 'image/webp'
+): boolean {
+  if (buffer.length < 12) return false;
+  if (declaredMime === 'image/png') {
+    return (
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47
+    );
   }
+  if (declaredMime === 'image/jpeg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (declaredMime === 'image/webp') {
+    return (
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
 }
 
 // =========================================================================
-// 1. AUTH & OAUTH ENDPOINTS (GOOGLE + CLOUDFLARE + EMAIL/TURNSTILE)
+// 1. AUTH ENDPOINTS (GOOGLE OAUTH + EMAIL/PASSWORD + OPTIONAL TURNSTILE)
 // =========================================================================
 
 app.get('/api/auth/config', (_req, res) => {
   const store = loadStore();
-  const teamDomain = normalizeCloudflareTeamDomain(process.env['CLOUDFLARE_TEAM_DOMAIN']);
   res.json({
     googleConfigured: Boolean(process.env['GOOGLE_CLIENT_ID'] && process.env['GOOGLE_CLIENT_SECRET']),
-    cloudflareOAuthConfigured: Boolean(
-      teamDomain && process.env['CLOUDFLARE_CLIENT_ID'] && process.env['CLOUDFLARE_CLIENT_SECRET']
-    ),
+    d1Configured: isD1Configured(),
+    qrConfigured: Boolean(process.env['GARISKODE_API_KEY']),
     turnstileSiteKey: process.env['VITE_CLOUDFLARE_TURNSTILE_SITE_KEY'] || '',
     turnstileEnforced: Boolean(process.env['CLOUDFLARE_TURNSTILE_SECRET_KEY']),
     hasAdmin: store.users.some((u) => u.role === 'admin'),
@@ -234,7 +246,7 @@ app.get('/api/auth/status', (req, res) => {
 });
 
 // Google OAuth URL
-app.get('/api/auth/google/url', (_req, res) => {
+app.get('/api/auth/google/url', (req, res) => {
   const clientId = process.env['GOOGLE_CLIENT_ID'];
   if (!clientId || !process.env['GOOGLE_CLIENT_SECRET']) {
     res.status(500).json({
@@ -243,7 +255,8 @@ app.get('/api/auth/google/url', (_req, res) => {
     return;
   }
 
-  const { state, nonce } = createOAuthState('google');
+  const redirectUri = getRedirectUri('/auth/callback/google', req);
+  const { state, nonce } = createOAuthState('google', redirectUri);
   res.cookie(STATE_COOKIE_NAME, nonce, {
     ...getCookieStateOptions('/auth/callback/google'),
     maxAge: 10 * 60 * 1000,
@@ -251,7 +264,7 @@ app.get('/api/auth/google/url', (_req, res) => {
 
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: getRedirectUri('/auth/callback/google'),
+    redirect_uri: redirectUri,
     response_type: 'code',
     scope: 'openid email profile',
     access_type: 'online',
@@ -270,7 +283,8 @@ app.get(['/auth/callback/google', '/auth/callback/google/'], async (req, res) =>
 
   res.clearCookie(STATE_COOKIE_NAME, getCookieStateOptions('/auth/callback/google'));
 
-  if (error || !code || !consumeOAuthState(state, stateNonce, 'google')) {
+  const verifiedState = consumeOAuthState(state, stateNonce, 'google');
+  if (error || !code || !verifiedState) {
     res.status(400).type('html').send(renderOAuthCallbackHtml(false, error || 'Invalid OAuth state'));
     return;
   }
@@ -287,7 +301,7 @@ app.get(['/auth/callback/google', '/auth/callback/google/'], async (req, res) =>
         client_id: process.env['GOOGLE_CLIENT_ID'] || '',
         client_secret: process.env['GOOGLE_CLIENT_SECRET'] || '',
         code,
-        redirect_uri: getRedirectUri('/auth/callback/google'),
+        redirect_uri: verifiedState.redirectUri,
       }),
     });
 
@@ -335,165 +349,7 @@ app.get(['/auth/callback/google', '/auth/callback/google/'], async (req, res) =>
   }
 });
 
-// Cloudflare Access OIDC URL
-app.get('/api/auth/cloudflare/url', async (_req, res) => {
-  const teamDomain = normalizeCloudflareTeamDomain(process.env['CLOUDFLARE_TEAM_DOMAIN']);
-  const clientId = process.env['CLOUDFLARE_CLIENT_ID'];
-  if (!teamDomain || !clientId || !process.env['CLOUDFLARE_CLIENT_SECRET']) {
-    res.status(500).json({
-      error:
-        'CLOUDFLARE_TEAM_DOMAIN, CLOUDFLARE_CLIENT_ID, dan CLOUDFLARE_CLIENT_SECRET belum dikonfigurasi di Settings > Secrets.',
-    });
-    return;
-  }
-
-  let authorizeUrl = `${teamDomain}/cdn-cgi/access/sso/oidc/${encodeURIComponent(clientId)}/authorization`;
-  try {
-    const discoveryResp = await fetch(
-      `${teamDomain}/cdn-cgi/access/sso/oidc/${encodeURIComponent(clientId)}/.well-known/openid-configuration`
-    );
-    if (discoveryResp.ok) {
-      const doc = (await discoveryResp.json()) as { authorization_endpoint?: string };
-      if (doc.authorization_endpoint && doc.authorization_endpoint.startsWith(teamDomain)) {
-        authorizeUrl = doc.authorization_endpoint;
-      }
-    }
-  } catch {
-    // Fallback to standard Cloudflare OIDC endpoint
-  }
-
-  const { state, nonce } = createOAuthState('cloudflare');
-  res.cookie(STATE_COOKIE_NAME, nonce, {
-    ...getCookieStateOptions('/auth/callback/cloudflare'),
-    maxAge: 10 * 60 * 1000,
-  });
-
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: getRedirectUri('/auth/callback/cloudflare'),
-    response_type: 'code',
-    scope: 'openid email profile',
-    state,
-  });
-  res.json({ url: `${authorizeUrl}?${params.toString()}` });
-});
-
-// Cloudflare Access OIDC Callback
-app.get(['/auth/callback/cloudflare', '/auth/callback/cloudflare/'], async (req, res) => {
-  const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
-  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
-  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
-  const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
-
-  res.clearCookie(STATE_COOKIE_NAME, getCookieStateOptions('/auth/callback/cloudflare'));
-
-  if (error || !code || !consumeOAuthState(state, stateNonce, 'cloudflare')) {
-    res.status(400).type('html').send(renderOAuthCallbackHtml(false, error || 'Invalid Cloudflare OAuth state'));
-    return;
-  }
-
-  const teamDomain = normalizeCloudflareTeamDomain(process.env['CLOUDFLARE_TEAM_DOMAIN']);
-  const clientId = process.env['CLOUDFLARE_CLIENT_ID'] || '';
-  const clientSecret = process.env['CLOUDFLARE_CLIENT_SECRET'] || '';
-  if (!teamDomain) {
-    res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'Cloudflare Team Domain invalid'));
-    return;
-  }
-
-  try {
-    let tokenUrl = `${teamDomain}/cdn-cgi/access/sso/oidc/${encodeURIComponent(clientId)}/token`;
-    let userInfoUrl = `${teamDomain}/cdn-cgi/access/sso/oidc/${encodeURIComponent(clientId)}/userinfo`;
-
-    try {
-      const discoveryResp = await fetch(
-        `${teamDomain}/cdn-cgi/access/sso/oidc/${encodeURIComponent(clientId)}/.well-known/openid-configuration`
-      );
-      if (discoveryResp.ok) {
-        const doc = (await discoveryResp.json()) as {
-          token_endpoint?: string;
-          userinfo_endpoint?: string;
-        };
-        if (doc.token_endpoint && doc.token_endpoint.startsWith(teamDomain)) tokenUrl = doc.token_endpoint;
-        if (doc.userinfo_endpoint && doc.userinfo_endpoint.startsWith(teamDomain)) {
-          userInfoUrl = doc.userinfo_endpoint;
-        }
-      }
-    } catch {
-      // Use defaults
-    }
-
-    const tokenResp = await fetch(tokenUrl, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: clientId,
-        client_secret: clientSecret,
-        code,
-        redirect_uri: getRedirectUri('/auth/callback/cloudflare'),
-      }),
-    });
-
-    const tokenData = (await tokenResp.json()) as {
-      access_token?: string;
-      id_token?: string;
-      error?: string;
-    };
-    if (!tokenResp.ok || (!tokenData.access_token && !tokenData.id_token)) {
-      throw new Error(tokenData.error || 'Cloudflare token exchange failed');
-    }
-
-    let profile: { email?: string; name?: string; picture?: string; email_verified?: boolean } = {};
-    if (tokenData.access_token) {
-      const userResp = await fetch(userInfoUrl, {
-        headers: { Authorization: `Bearer ${tokenData.access_token}` },
-      });
-      if (userResp.ok) {
-        profile = (await userResp.json()) as typeof profile;
-      }
-    }
-
-    if (!profile.email && tokenData.id_token) {
-      const parts = tokenData.id_token.split('.');
-      if (parts.length === 3) {
-        const decoded = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as typeof profile;
-        profile = { ...decoded, ...profile };
-      }
-    }
-
-    if (!profile.email) {
-      throw new Error('Email Cloudflare Access tidak ditemukan.');
-    }
-
-    const user = upsertOAuthUser({
-      email: profile.email,
-      name: profile.name || profile.email.split('@')[0],
-      avatarUrl: profile.picture || '',
-      provider: 'cloudflare',
-      emailVerified: profile.email_verified ?? true,
-    });
-
-    if (user.status === 'suspended') {
-      res.status(403).type('html').send(renderOAuthCallbackHtml(false, 'Akun Anda sedang dinonaktifkan oleh Admin.'));
-      return;
-    }
-
-    const sessionId = saveSession(user.id, 'cloudflare');
-    res.cookie(SESSION_COOKIE_NAME, sessionId, {
-      ...BASE_COOKIE_OPTIONS,
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-    res.type('html').send(renderOAuthCallbackHtml(true));
-  } catch (err) {
-    console.error('Cloudflare OAuth callback error:', err);
-    res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'Gagal memproses login Cloudflare.'));
-  }
-});
-
-// Register with Email + Password + Cloudflare Turnstile
+// Register with Email + Password
 app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
   const body = req.body as {
     name?: unknown;
@@ -525,7 +381,7 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
 
   const turnstileOk = await verifyTurnstileToken(turnstileToken, req.ip);
   if (!turnstileOk) {
-    res.status(400).json({ error: 'Verifikasi keamanan Cloudflare Turnstile gagal atau belum diselesaikan.' });
+    res.status(400).json({ error: 'Verifikasi Cloudflare Turnstile gagal atau belum diselesaikan.' });
     return;
   }
 
@@ -541,20 +397,20 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
       ? (body.bloodType as BloodType)
       : 'O+';
 
-  // Role is always 'user' on self-registration unless explicitly matched by ADMIN_EMAIL or first-run claim
+  const isFirstUser = store.users.length === 0 && !process.env['ADMIN_PASSCODE'];
   const newUser: ServerUser = {
     id: `USR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
     name,
     email,
     avatarUrl: '',
-    role: 'user',
+    role: isFirstUser ? 'admin' : 'user',
     status: 'active',
     provider: 'email',
     passwordHash: hashPassword(password),
     bloodType,
     city: typeof body.city === 'string' ? body.city.trim().slice(0, 80) : 'Kab. Landak',
     phone: typeof body.phone === 'string' ? body.phone.trim().slice(0, 24) : '',
-    turnstileVerified: true,
+    turnstileVerified: Boolean(process.env['CLOUDFLARE_TURNSTILE_SECRET_KEY']),
     createdAt: now,
     updatedAt: now,
     lastLoginAt: now,
@@ -566,7 +422,7 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
     newUser.id,
     newUser.name,
     'USER_REGISTER',
-    'Pendaftaran akun baru (Cloudflare Turnstile terverifikasi)'
+    `Pendaftaran akun baru via Email (${newUser.role})`
   );
   saveStore(store);
 
@@ -578,7 +434,7 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
   res.status(201).json({ user: toPublicUser(newUser) });
 });
 
-// Login with Email + Password + Cloudflare Turnstile
+// Login with Email + Password
 app.post('/api/auth/login', requireOriginForMutation, async (req, res) => {
   const body = req.body as {
     email?: unknown;
@@ -612,7 +468,7 @@ app.post('/api/auth/login', requireOriginForMutation, async (req, res) => {
   }
 
   user.lastLoginAt = new Date().toISOString();
-  appendAuditLog(store, user.id, user.name, 'USER_LOGIN', 'Masuk dengan Email & Cloudflare Turnstile');
+  appendAuditLog(store, user.id, user.name, 'USER_LOGIN', 'Masuk dengan Email & Kata Sandi');
   saveStore(store);
 
   const sessionId = saveSession(user.id, 'email');
@@ -631,7 +487,206 @@ app.post('/api/auth/logout', requireOriginForMutation, (req, res) => {
 });
 
 // =========================================================================
-// 2. USER PROFILE EDITING (NAME, PHOTO, BIODATA) & FIRST-RUN ADMIN CLAIM
+// 2. CLOUDFLARE D1 MEDIA STORAGE (PHOTOS & SUPPORTING IMAGES)
+// =========================================================================
+
+app.post('/api/media/upload', requireOriginForMutation, requireAuth, async (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const body = req.body as {
+    dataUrl?: unknown;
+    filename?: unknown;
+    purpose?: unknown;
+  };
+
+  if (typeof body.dataUrl !== 'string') {
+    res.status(400).json({ error: 'Data gambar wajib dikirim.' });
+    return;
+  }
+
+  const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(
+    body.dataUrl.trim()
+  );
+  if (!match) {
+    res.status(400).json({ error: 'Format gambar harus PNG, JPEG, atau WEBP (base64).' });
+    return;
+  }
+
+  const rawMime = match[1].toLowerCase();
+  const mimeType: 'image/png' | 'image/jpeg' | 'image/webp' =
+    rawMime === 'image/jpg' ? 'image/jpeg' : (rawMime as 'image/png' | 'image/jpeg' | 'image/webp');
+  const buffer = Buffer.from(match[2], 'base64');
+
+  if (buffer.length === 0 || buffer.length > 512 * 1024) {
+    res.status(400).json({ error: 'Ukuran gambar maksimal 512 KB setelah kompresi.' });
+    return;
+  }
+
+  if (!verifyImageMagicBytes(buffer, mimeType)) {
+    res.status(400).json({ error: 'Header berkas gambar tidak cocok dengan tipe file.' });
+    return;
+  }
+
+  const purpose: MediaPurpose =
+    body.purpose === 'request_doc' || body.purpose === 'general' ? body.purpose : 'avatar';
+  const safeFilename =
+    typeof body.filename === 'string' && body.filename.trim()
+      ? body.filename.trim().replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)
+      : `${purpose}_${Date.now()}.${mimeType.split('/')[1]}`;
+
+  const id = `MED-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+  const createdAt = new Date().toISOString();
+
+  try {
+    const result = await saveMediaAsset({
+      id,
+      ownerUserId: currentUser.id,
+      purpose,
+      filename: safeFilename,
+      mimeType,
+      byteSize: buffer.length,
+      dataBase64: buffer.toString('base64'),
+      createdAt,
+    });
+
+    const store = loadStore();
+    appendAuditLog(
+      store,
+      currentUser.id,
+      currentUser.name,
+      'MEDIA_UPLOAD',
+      `Unggah ${purpose} (${Math.round(buffer.length / 1024)} KB) ke ${result.storage}`
+    );
+    saveStore(store);
+
+    res.status(201).json({
+      id,
+      url: `/api/media/${id}`,
+      mimeType,
+      byteSize: buffer.length,
+      storage: result.storage,
+    });
+  } catch (err) {
+    console.error('Failed to store media in D1:', err);
+    res.status(500).json({ error: 'Gagal menyimpan media ke Cloudflare D1.' });
+  }
+});
+
+app.get('/api/media/:id', async (req, res) => {
+  const id = req.params['id'];
+  try {
+    const asset = await getMediaAsset(id);
+    if (!asset) {
+      res.status(404).json({ error: 'Media tidak ditemukan.' });
+      return;
+    }
+    const buf = Buffer.from(asset.dataBase64, 'base64');
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(buf);
+  } catch (err) {
+    console.error('Failed to load media from D1:', err);
+    res.status(500).json({ error: 'Gagal mengambil media.' });
+  }
+});
+
+app.delete('/api/media/:id', requireOriginForMutation, requireAuth, async (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const id = req.params['id'];
+  try {
+    const asset = await getMediaAsset(id);
+    if (!asset) {
+      res.status(404).json({ error: 'Media tidak ditemukan.' });
+      return;
+    }
+    if (currentUser.role !== 'admin' && asset.ownerUserId !== currentUser.id) {
+      res.status(403).json({ error: 'Anda tidak memiliki izin menghapus media ini.' });
+      return;
+    }
+    await deleteMediaAsset(id);
+    const store = loadStore();
+    appendAuditLog(store, currentUser.id, currentUser.name, 'MEDIA_DELETE', `Hapus media ${id}`);
+    saveStore(store);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Failed to delete media:', err);
+    res.status(500).json({ error: 'Gagal menghapus media.' });
+  }
+});
+
+// =========================================================================
+// 2B. GARISKODE QR GENERATOR PROXY (KEEP API KEY SERVER-SIDE)
+// =========================================================================
+
+const qrCacheGlobal = globalThis as typeof globalThis & {
+  __nadidonorQrCache?: Map<string, { buffer: Buffer; expiresAt: number }>;
+};
+const qrCache = (qrCacheGlobal.__nadidonorQrCache ??= new Map());
+
+app.get('/api/qr', async (req, res) => {
+  const apiKey = (process.env['GARISKODE_API_KEY'] || '').trim();
+  if (!apiKey) {
+    res.status(503).json({ error: 'GARISKODE_API_KEY belum dikonfigurasi di Settings > Secrets.' });
+    return;
+  }
+
+  const rawData = typeof req.query['data'] === 'string' ? req.query['data'].trim() : '';
+  if (!rawData || rawData.length > 500) {
+    res.status(400).json({ error: 'Parameter data QR wajib diisi (maks. 500 karakter).' });
+    return;
+  }
+
+  const parsedSize = Number(req.query['size']);
+  const size = Number.isFinite(parsedSize) ? Math.max(100, Math.min(600, Math.round(parsedSize))) : 300;
+
+  const parsedMargin = Number(req.query['margin']);
+  const margin = Number.isFinite(parsedMargin) ? Math.max(0, Math.min(20, Math.round(parsedMargin))) : 4;
+
+  const cacheKey = `${size}:${margin}:${rawData}`;
+  const now = Date.now();
+  const cached = qrCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(cached.buffer);
+    return;
+  }
+
+  try {
+    const upstreamUrl = new URL('https://gariskode.my.id/api/qr');
+    upstreamUrl.searchParams.set('data', rawData);
+    upstreamUrl.searchParams.set('size', String(size));
+    upstreamUrl.searchParams.set('margin', String(margin));
+    upstreamUrl.searchParams.set('format', 'png');
+    upstreamUrl.searchParams.set('key', apiKey);
+
+    const upstream = await fetch(upstreamUrl.toString());
+    const contentType = upstream.headers.get('content-type') || '';
+    if (!upstream.ok || !contentType.toLowerCase().startsWith('image/')) {
+      res.status(502).json({ error: 'Gagal menghasilkan QR code dari GarisKode API.' });
+      return;
+    }
+
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (qrCache.size >= 200) {
+      const oldestKey = qrCache.keys().next().value;
+      if (oldestKey) qrCache.delete(oldestKey);
+    }
+    qrCache.set(cacheKey, { buffer: buf, expiresAt: now + 60 * 60 * 1000 });
+
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buf);
+  } catch (err) {
+    console.error('GarisKode QR proxy error:', err);
+    res.status(500).json({ error: 'Kesalahan jaringan saat menghubungi GarisKode QR API.' });
+  }
+});
+
+// =========================================================================
+// 3. USER PROFILE EDITING (NAME, PHOTO, BIODATA) & FIRST-RUN ADMIN CLAIM
 // =========================================================================
 
 app.patch('/api/user/profile', requireOriginForMutation, requireAuth, (req, res) => {
@@ -663,7 +718,7 @@ app.patch('/api/user/profile', requireOriginForMutation, requireAuth, (req, res)
     const cleanAvatar = sanitizeAvatarUrl(body.avatarUrl);
     if (cleanAvatar === null) {
       res.status(400).json({
-        error: 'Format foto profil tidak valid. Gunakan gambar PNG/JPEG/WEBP atau tautan HTTPS.',
+        error: 'Format foto profil tidak valid. Unggah foto PNG/JPEG/WEBP atau tautan HTTPS.',
       });
       return;
     }
@@ -690,7 +745,6 @@ app.patch('/api/user/profile', requireOriginForMutation, requireAuth, (req, res)
   res.json({ user: toPublicUser(user) });
 });
 
-// First-run Admin setup/claim OR ADMIN_PASSCODE verification
 app.post('/api/admin/claim', requireOriginForMutation, requireAuth, (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const body = req.body as { passcode?: unknown };
@@ -717,7 +771,6 @@ app.post('/api/admin/claim', requireOriginForMutation, requireAuth, (req, res) =
     return;
   }
 
-  // First-run atomic bootstrap if no admin exists yet
   const adminExists = store.users.some((u) => u.role === 'admin');
   if (adminExists || store.adminPasscodeHash) {
     if (store.adminPasscodeHash && passcode && verifyPassword(passcode, store.adminPasscodeHash)) {
@@ -746,7 +799,7 @@ app.post('/api/admin/claim', requireOriginForMutation, requireAuth, (req, res) =
 });
 
 // =========================================================================
-// 3. PLATFORM DATA API (BURSA, DONORS, REQUESTS, BOOKINGS, STOCK)
+// 4. PLATFORM DATA API (BURSA, DONORS, REQUESTS, BOOKINGS, STOCK)
 // =========================================================================
 
 app.get('/api/data', (req, res) => {
@@ -754,7 +807,6 @@ app.get('/api/data', (req, res) => {
   const currentUser = getAuthenticatedUser(req);
   const isAdmin = currentUser?.role === 'admin';
 
-  // Mask sensitive NIK digits for non-admin users
   const safeDonors = store.donors.map((d) => ({
     ...d,
     nik: isAdmin ? d.nik : `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}`,
@@ -914,10 +966,17 @@ app.post('/api/requests', requireOriginForMutation, (req, res) => {
     contactName: string;
     contactPhone: string;
     notes: string;
+    attachmentUrl: string;
   }>;
 
   if (!b.patientName || !b.hospital || !b.contactName || !b.contactPhone) {
     res.status(400).json({ error: 'Data permintaan darah tidak lengkap.' });
+    return;
+  }
+
+  const cleanAttachment = b.attachmentUrl ? sanitizeAvatarUrl(b.attachmentUrl) : '';
+  if (b.attachmentUrl && cleanAttachment === null) {
+    res.status(400).json({ error: 'URL lampiran gambar tidak valid.' });
     return;
   }
 
@@ -942,6 +1001,7 @@ app.post('/api/requests', requireOriginForMutation, (req, res) => {
     contactName: b.contactName.trim().slice(0, 80),
     contactPhone: b.contactPhone.trim().slice(0, 24),
     notes: (b.notes || '').trim().slice(0, 240),
+    attachmentUrl: cleanAttachment || undefined,
     timeLabel: 'Baru saja',
     pledges: [],
   };
@@ -1075,14 +1135,22 @@ app.patch('/api/bookings/:code/cancel', requireOriginForMutation, (req, res) => 
 });
 
 // =========================================================================
-// 4. ADMIN PANEL ROUTES (STRICT SERVER-SIDE RBAC)
+// 5. ADMIN PANEL ROUTES (STRICT SERVER-SIDE RBAC + D1 MEDIA INSPECTOR)
 // =========================================================================
 
-app.get('/api/admin/overview', requireAdmin, (_req, res) => {
+app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
   const store = loadStore();
+  let mediaAssets: Awaited<ReturnType<typeof listMediaAssets>> = [];
+  try {
+    mediaAssets = await listMediaAssets();
+  } catch (err) {
+    console.error('Failed to list D1 media assets:', err);
+  }
   res.json({
     users: store.users.map(toPublicUser),
     auditLogs: store.auditLogs,
+    mediaAssets,
+    d1Configured: isD1Configured(),
     donorsCount: store.donors.length,
     requestsCount: store.requests.length,
     bookingsCount: store.bookings.length,
@@ -1131,7 +1199,7 @@ app.patch('/api/admin/users/:id', requireOriginForMutation, requireAdmin, (req, 
   res.json({ user: toPublicUser(target) });
 });
 
-app.delete('/api/admin/users/:id', requireOriginForMutation, requireAdmin, (req, res) => {
+app.delete('/api/admin/users/:id', requireOriginForMutation, requireAdmin, async (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   if (req.params['id'] === currentUser.id) {
     res.status(400).json({ error: 'Tidak dapat menghapus akun Admin yang sedang aktif.' });
@@ -1146,6 +1214,11 @@ app.delete('/api/admin/users/:id', requireOriginForMutation, requireAdmin, (req,
   store.users = store.users.filter((u) => u.id !== target.id);
   appendAuditLog(store, currentUser.id, currentUser.name, 'ADMIN_USER_DELETE', `Hapus pengguna ${target.email}`);
   saveStore(store);
+  try {
+    await deleteUserInD1(target.id);
+  } catch (err) {
+    console.error('Failed to delete user in D1:', err);
+  }
   res.json({ ok: true });
 });
 
@@ -1225,10 +1298,15 @@ app.post('/api/admin/reset-demo', requireOriginForMutation, requireAdmin, (req, 
 });
 
 // =========================================================================
-// 5. VITE MIDDLEWARE (DEV) OR STATIC DIST (PROD) ON PORT 3000
+// 6. VITE MIDDLEWARE (DEV) OR STATIC DIST (PROD) ON PORT 3000
 // =========================================================================
 
 async function startServer() {
+  const hydration = await hydrateStoreFromD1();
+  console.log(
+    `NadiDonor storage mode: ${hydration.d1Active ? 'Cloudflare D1 (Connected)' : 'Local JSON Fallback'}`
+  );
+
   const port = Number(process.env['PORT'] || 3000);
   if (process.env['NODE_ENV'] !== 'production') {
     const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });

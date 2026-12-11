@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { BLOOD_TYPES, TRANSFUSION_RULES, UTD_LIST } from '../data/constants';
 import type { BloodRequest, BloodType, Donor } from '../types/nadidonor';
-import { calculateEligibility, findCompatibleDonors, formatDateID } from '../utils/medical';
+import { buildDonorQrPayload, calculateEligibility, findCompatibleDonors, formatDateID } from '../utils/medical';
+import { QrCodeImage } from './QrCodeImage';
 
 /* =========================================================================
    1. MODAL KONFIRMASI BANTU DONOR
@@ -499,6 +500,19 @@ export const QrVerifyModal: React.FC<QrVerifyModalProps> = ({ donor, onClose }) 
         </div>
 
         <div className="mt-4 space-y-3">
+          <div className="flex flex-col items-center justify-center py-2">
+            <div className="w-36 h-36 p-2 rounded-2xl bg-white shadow-md flex items-center justify-center overflow-hidden">
+              <QrCodeImage
+                data={buildDonorQrPayload(donor)}
+                size={300}
+                alt={`QR Verifikasi ${donor.id}`}
+              />
+            </div>
+            <span className="text-[11px] font-bold mt-2 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {buildDonorQrPayload(donor)}
+            </span>
+          </div>
+
           <div className="flex items-center justify-between p-3.5 rounded-2xl pill-ok">
             <span className="text-xs font-extrabold">STATUS IDENTITAS: VALID &amp; AKTIF</span>
             <span className="text-sm font-extrabold tabular-nums">{donor.bloodType}</span>

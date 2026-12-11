@@ -509,6 +509,29 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
                     </p>
                   )}
 
+                  {req.attachmentUrl && (
+                    <div className="mt-2.5 surface-inset rounded-2xl p-2.5 flex items-center gap-3">
+                      <img
+                        src={req.attachmentUrl}
+                        alt={`Lampiran surat permintaan ${req.patientName}`}
+                        className="w-12 h-12 rounded-xl object-cover shrink-0 border"
+                        style={{ borderColor: 'var(--border-control)' }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-extrabold">Lampiran Foto Permintaan RS</p>
+                        <a
+                          href={req.attachmentUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] font-bold underline"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          Lihat Gambar Penuh ↗
+                        </a>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Pledges Accordion */}
                   {pledges.length > 0 && (
                     <div className="mt-2.5">

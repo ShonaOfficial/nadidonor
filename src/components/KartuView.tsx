@@ -2,14 +2,15 @@ import React, { useMemo, useState } from 'react';
 import { TRANSFUSION_RULES } from '../data/constants';
 import type { CardSkin, Donor, ThemeMode } from '../types/nadidonor';
 import {
+  buildDonorQrPayload,
   calculateAge,
   calculateEligibility,
   exportDigitalCardPNG,
   formatDateID,
-  generateQRMatrix,
   getDonorMilestone,
   resolveCardSkinPalette,
 } from '../utils/medical';
+import { QrCodeImage } from './QrCodeImage';
 
 interface KartuViewProps {
   donors: Donor[];
@@ -53,9 +54,9 @@ export const KartuView: React.FC<KartuViewProps> = ({
     [donors, selectedDonorId]
   );
 
-  const qrMatrix = useMemo(() => {
-    if (!donor) return [];
-    return generateQRMatrix(`${donor.id}|${donor.bloodType}|${donor.nik}`);
+  const qrPayload = useMemo(() => {
+    if (!donor) return '';
+    return buildDonorQrPayload(donor);
   }, [donor]);
 
   if (!donor) return null;
@@ -68,8 +69,8 @@ export const KartuView: React.FC<KartuViewProps> = ({
   const milestone = getDonorMilestone(count);
   const history = donor.donations || [];
 
-  const handleDownloadPNG = () => {
-    exportDigitalCardPNG(donor, cardSkin, appTheme);
+  const handleDownloadPNG = async () => {
+    await exportDigitalCardPNG(donor, cardSkin, appTheme);
     onShowToast('Kartu PNG Diunduh', `File Kartu-NadiDonor-${donor.id}.png siap digunakan.`);
   };
 
@@ -258,21 +259,8 @@ export const KartuView: React.FC<KartuViewProps> = ({
                     <h2 className="text-sm sm:text-xl font-extrabold tracking-tight truncate">{donor.name}</h2>
                   </div>
 
-                  <div className="bg-white p-1.5 rounded-xl shadow-md shrink-0 w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center">
-                    <svg
-                      viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`}
-                      className="w-full h-full block"
-                      shapeRendering="crispEdges"
-                    >
-                      <rect width={qrMatrix.length} height={qrMatrix.length} fill="#ffffff" />
-                      {qrMatrix.map((row, r) =>
-                        row.map((cell, c) =>
-                          cell === 1 ? (
-                            <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#0f172a" />
-                          ) : null
-                        )
-                      )}
-                    </svg>
+                  <div className="bg-white p-1.5 rounded-xl shadow-md shrink-0 w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center overflow-hidden">
+                    <QrCodeImage data={qrPayload} size={300} alt={`Kode QR Pendonor ${donor.name}`} />
                   </div>
                 </div>
 
