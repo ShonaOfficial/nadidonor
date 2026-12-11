@@ -91,7 +91,7 @@ function getTabFromPath(pathname: string): TabId {
 export default function App() {
   const [appTheme, setAppTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.THEME) as ThemeMode | null;
-    return saved === 'glass' || saved === 'neon' || saved === 'neumorph' ? saved : 'glass';
+    return saved === 'glass' || saved === 'neon' || saved === 'neumorph' ? saved : 'neumorph';
   });
 
   const [activeTab, setActiveTab] = useState<TabId>(() => {
@@ -120,6 +120,7 @@ export default function App() {
   const [authConfig, setAuthConfig] = useState<AuthConfig>(DEFAULT_AUTH_CONFIG);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [claimAuthDonor, setClaimAuthDonor] = useState<Donor | null>(null);
 
   // Bursa filters
   const [filterBloodType, setFilterBloodType] = useState<BloodType | 'ALL'>('ALL');
@@ -295,6 +296,7 @@ export default function App() {
   }, []);
 
   const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
+    setClaimAuthDonor(null);
     setAuthModalMode(mode);
     setAuthModalOpen(true);
   }, []);
@@ -642,6 +644,42 @@ export default function App() {
     }
   };
 
+  const handleClaimDonor = async (donor: Donor): Promise<boolean> => {
+    try {
+      const resp = await fetch(`/api/donors/${encodeURIComponent(donor.id)}/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ confirmPhone: donor.phone }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        donor?: Donor;
+        user?: AuthUser;
+        error?: string;
+      };
+      if (!resp.ok || !data.donor) {
+        showToast('Gagal Mengklaim Kartu', data.error || 'Kartu pendonor tidak dapat diklaim.', true);
+        return false;
+      }
+      if (data.user) {
+        setCurrentUser(data.user);
+      } else {
+        await refreshAuthStatus();
+      }
+      await refreshPlatformData();
+      setSelectedDonorId(data.donor.id);
+      switchTab('kartu');
+      showToast(
+        'Kartu Pendonor Diklaim',
+        `Kartu ${data.donor.id} (${data.donor.phone}) kini resmi terhubung ke akun Anda.`
+      );
+      return true;
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal mengklaim kartu pendonor ke server.', true);
+      return false;
+    }
+  };
+
   const handleRecordDonationToday = async (
     donorId: string,
     location = 'UTD PMI',
@@ -877,6 +915,12 @@ export default function App() {
             }}
             onOpenEditDonor={(d) => setEditingDonor(d)}
             onDeleteDonor={handleDeleteDonor}
+            onClaimDonor={handleClaimDonor}
+            onStartClaimRegister={(donor) => {
+              setClaimAuthDonor(donor);
+              setAuthModalMode('register');
+              setAuthModalOpen(true);
+            }}
             onOpenAuthModal={openAuthModal}
             onSwitchTab={switchTab}
             onShowToast={showToast}
@@ -981,10 +1025,41 @@ export default function App() {
         open={authModalOpen}
         initialMode={authModalMode}
         authConfig={authConfig}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={(user, msg) => {
+        claimDonor={claimAuthDonor}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setClaimAuthDonor(null);
+        }}
+        onAuthenticated={async (user, msg) => {
+          const pendingClaim = claimAuthDonor;
+          setClaimAuthDonor(null);
           setCurrentUser(user);
           void refreshAuthConfig();
+
+          if (pendingClaim) {
+            if (user.linkedDonorId === pendingClaim.id) {
+              await refreshPlatformData();
+              setSelectedDonorId(pendingClaim.id);
+              switchTab('kartu');
+              return;
+            }
+            if (!user.linkedDonorId) {
+              const claimed = await handleClaimDonor(pendingClaim);
+              if (claimed) return;
+              await refreshPlatformData();
+              switchTab('akun');
+              return;
+            }
+            await refreshPlatformData();
+            showToast(
+              'Akun Sudah Memiliki Kartu',
+              `Akun Anda sudah memiliki Kartu Pendonor pribadi (${user.linkedDonorId}), sehingga tidak dapat mengklaim kartu lain.`,
+              true
+            );
+            switchTab('akun');
+            return;
+          }
+
           void refreshPlatformData();
           if (msg) showToast('Autentikasi Berhasil', msg);
           switchTab('akun');

@@ -677,6 +677,7 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
     donorAvailable?: unknown;
     donorUnavailableReason?: unknown;
     turnstileToken?: unknown;
+    claimDonorId?: unknown;
   };
 
   const intentToken = req.cookies?.[GOOGLE_INTENT_COOKIE_NAME] as string | undefined;
@@ -761,13 +762,38 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
     lastLoginAt: now,
   };
 
+  const claimDonorId = typeof body.claimDonorId === 'string' ? body.claimDonorId.trim() : '';
+  let claimedDonor: Donor | null = null;
+  let claimNotice = '';
+  if (claimDonorId) {
+    const targetDonor = store.donors.find((d) => d.id === claimDonorId);
+    const alreadyLinked = Boolean(
+      targetDonor &&
+        (targetDonor.ownerUserId || store.users.some((u) => u.linkedDonorId === targetDonor.id))
+    );
+    if (targetDonor && !alreadyLinked) {
+      targetDonor.ownerUserId = newUser.id;
+      targetDonor.avatarUrl = targetDonor.avatarUrl || newUser.avatarUrl || '';
+      targetDonor.phoneOnlyRegistration = false;
+      newUser.linkedDonorId = targetDonor.id;
+      newUser.phone = targetDonor.phone || newUser.phone;
+      newUser.bloodType = targetDonor.bloodType || newUser.bloodType;
+      newUser.city = targetDonor.city || newUser.city;
+      claimedDonor = targetDonor;
+    } else {
+      claimNotice = 'Kartu pendonor tersebut sudah dimiliki oleh akun lain atau tidak ditemukan.';
+    }
+  }
+
   store.users.unshift(newUser);
   appendAuditLog(
     store,
     newUser.id,
     newUser.name,
     'USER_REGISTER',
-    `Pendaftaran akun baru dengan sandi & tautan Google (${newUser.role})`
+    `Pendaftaran akun baru dengan sandi & tautan Google (${newUser.role})${
+      claimedDonor ? ` + klaim kartu ${claimedDonor.id}` : ''
+    }`
   );
   saveStore(store);
 
@@ -776,7 +802,11 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
     ...BASE_COOKIE_OPTIONS,
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
-  res.status(201).json({ user: toPublicUser(newUser) });
+  res.status(201).json({
+    user: toPublicUser(newUser),
+    claimedDonor,
+    claimNotice: claimNotice || undefined,
+  });
 });
 
 // Reset Password directly after verifying Google ownership
@@ -1188,18 +1218,27 @@ app.get('/api/data', (req, res) => {
 
   const safeDonors = store.donors.map((d) => {
     const owner = store.users.find((u) => u.linkedDonorId === d.id || u.id === d.ownerUserId);
+    const creator = d.createdByUserId
+      ? store.users.find((u) => u.id === d.createdByUserId)
+      : undefined;
     const resolvedAvailable =
       typeof d.donorAvailable === 'boolean'
         ? d.donorAvailable
         : owner
           ? owner.donorAvailable !== false
           : true;
+    const isPhoneOnly =
+      typeof d.phoneOnlyRegistration === 'boolean'
+        ? d.phoneOnlyRegistration
+        : Boolean(d.createdByUserId && !d.ownerUserId && !d.nik && !d.dob && !(d.weight > 0));
     return {
       ...d,
       donorAvailable: resolvedAvailable,
       donorUnavailableReason: d.donorUnavailableReason || owner?.donorUnavailableReason || '',
       avatarUrl: d.avatarUrl || owner?.avatarUrl || '',
       ownerUserId: d.ownerUserId || owner?.id,
+      createdByUserName: creator?.name || d.createdByUserName || '',
+      phoneOnlyRegistration: isPhoneOnly,
       nik: isAdmin ? d.nik : d.nik ? `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}` : '',
     };
   });
@@ -1337,6 +1376,12 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
         existingByPhone.avatarUrl = existingByPhone.avatarUrl || currentUser.avatarUrl || '';
         ownerRecord.linkedDonorId = existingByPhone.id;
       }
+      if (!existingByPhone.createdByUserId) {
+        existingByPhone.createdByUserId = currentUser.id;
+        existingByPhone.createdByUserName = currentUser.name;
+      }
+      existingByPhone.phoneOnlyRegistration =
+        !existingByPhone.nik && !existingByPhone.dob && !(existingByPhone.weight > 0);
       syncDonorToOwnerUser(store, existingByPhone);
       appendAuditLog(
         store,
@@ -1396,6 +1441,8 @@ app.post('/api/donors', requireOriginForMutation, requireAuth, (req, res) => {
     avatarUrl: wantsPersonalLink ? currentUser.avatarUrl || '' : '',
     ownerUserId: wantsPersonalLink ? currentUser.id : undefined,
     createdByUserId: currentUser.id,
+    createdByUserName: currentUser.name,
+    phoneOnlyRegistration: !cleanNik && !(typeof b.dob === 'string' && b.dob.trim()) && finalWeight === 0,
     donorAvailable: resolvedDonorAvailable,
     donorUnavailableReason: resolvedUnavailableReason,
     donations: normalizedLastDate
@@ -1546,6 +1593,8 @@ app.post('/api/donors/bulk', requireOriginForMutation, requireAuth, (req, res) =
       registeredAt: todayStr,
       avatarUrl: '',
       createdByUserId: currentUser.id,
+      createdByUserName: currentUser.name,
+      phoneOnlyRegistration: true,
       donations: [],
     };
     created.push(newDonor);
@@ -1662,15 +1711,172 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
   res.json({ donor });
 });
 
-app.delete('/api/donors/:id', requireOriginForMutation, requireAdmin, (req, res) => {
+app.post('/api/donors/:id/claim', requireOriginForMutation, requireAuth, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const body = req.body as { confirmPhone?: unknown };
+  const confirmPhone = typeof body.confirmPhone === 'string' ? body.confirmPhone.trim() : '';
+
+  const store = loadStore();
+  const user = store.users.find((u) => u.id === currentUser.id);
+  if (!user) {
+    res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    return;
+  }
+
+  const hasExistingPersonalCard = Boolean(
+    user.linkedDonorId && store.donors.some((d) => d.id === user.linkedDonorId)
+  );
+  if (hasExistingPersonalCard) {
+    res.status(400).json({
+      error: `Akun Anda sudah memiliki Kartu Pendonor pribadi (${user.linkedDonorId}).`,
+    });
+    return;
+  }
+
+  const donor = store.donors.find((d) => d.id === req.params['id']);
+  if (!donor) {
+    res.status(404).json({ error: 'Data pendonor tidak ditemukan.' });
+    return;
+  }
+
+  const ownedByOther =
+    (Boolean(donor.ownerUserId) && donor.ownerUserId !== user.id) ||
+    store.users.some((u) => u.id !== user.id && u.linkedDonorId === donor.id);
+  if (ownedByOther) {
+    res.status(409).json({ error: 'Kartu pendonor ini sudah diklaim dan dimiliki oleh akun lain.' });
+    return;
+  }
+
+  const donorPhoneKey = canonicalPhoneKey(donor.phone);
+  const confirmPhoneKey = canonicalPhoneKey(confirmPhone);
+  if (donorPhoneKey && confirmPhoneKey !== donorPhoneKey) {
+    res.status(400).json({ error: 'Konfirmasi nomor HP tidak cocok dengan data pendonor yang diklaim.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  donor.ownerUserId = user.id;
+  donor.avatarUrl = donor.avatarUrl || user.avatarUrl || '';
+  donor.phoneOnlyRegistration = false;
+
+  user.linkedDonorId = donor.id;
+  if (donor.phone) user.phone = donor.phone;
+  if (donor.bloodType) user.bloodType = donor.bloodType;
+  if (!user.city && donor.city) user.city = donor.city;
+  user.updatedAt = now;
+
+  appendAuditLog(
+    store,
+    user.id,
+    user.name,
+    'DONOR_CLAIM',
+    `Mengklaim kartu pendonor ${donor.id} (${donor.phone}) sebagai milik pribadi`
+  );
+  saveStore(store);
+  res.json({ donor, user: toPublicUser(user) });
+});
+
+app.post('/api/donors/bulk-delete', requireOriginForMutation, requireAuth, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const body = req.body as { ids?: unknown };
+  const rawIds = Array.isArray(body.ids)
+    ? body.ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map((id) => id.trim())
+    : [];
+  const uniqueIds = Array.from(new Set(rawIds));
+
+  if (uniqueIds.length === 0) {
+    res.status(400).json({ error: 'Pilih minimal 1 pendonor untuk dihapus.' });
+    return;
+  }
+  if (uniqueIds.length > 500) {
+    res.status(400).json({ error: 'Maksimal 500 pendonor dalam satu kali penghapusan massal.' });
+    return;
+  }
+
+  const store = loadStore();
+  const idSet = new Set(uniqueIds);
+  const matched = store.donors.filter((d) => idSet.has(d.id));
+  if (matched.length === 0) {
+    res.status(404).json({ error: 'Data pendonor yang dipilih tidak ditemukan.' });
+    return;
+  }
+
+  const deletable = matched.filter((d) => {
+    if (currentUser.role === 'admin') return true;
+    const isCreator = Boolean(d.createdByUserId) && d.createdByUserId === currentUser.id;
+    const isPersonalCard =
+      d.id === currentUser.linkedDonorId || (Boolean(d.ownerUserId) && d.ownerUserId !== currentUser.id);
+    return isCreator && !isPersonalCard;
+  });
+
+  if (deletable.length === 0) {
+    res.status(403).json({
+      error: 'Hanya pendonor yang Anda daftarkan sendiri (bukan kartu pribadi akun lain) yang dapat dihapus.',
+    });
+    return;
+  }
+
+  const deletableSet = new Set(deletable.map((d) => d.id));
+  const remaining = store.donors.filter((d) => !deletableSet.has(d.id));
+  if (remaining.length < 1) {
+    res.status(400).json({ error: 'Minimal harus ada 1 pendonor aktif tersisa di direktori.' });
+    return;
+  }
+
+  store.donors = remaining;
+  for (const u of store.users) {
+    if (u.linkedDonorId && deletableSet.has(u.linkedDonorId)) {
+      u.linkedDonorId = undefined;
+      u.updatedAt = new Date().toISOString();
+    }
+  }
+
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'DONOR_BULK_DELETE',
+    `Menghapus massal ${deletableSet.size} pendonor`
+  );
+  saveStore(store);
+  res.json({
+    ok: true,
+    deletedCount: deletableSet.size,
+    skippedCount: idSet.size - deletableSet.size,
+    deletedIds: Array.from(deletableSet),
+  });
+});
+
+app.delete('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const store = loadStore();
+  const target = store.donors.find((d) => d.id === req.params['id']);
+  if (!target) {
+    res.status(404).json({ error: 'Pendonor tidak ditemukan.' });
+    return;
+  }
+  const isCreator =
+    Boolean(target.createdByUserId) &&
+    target.createdByUserId === currentUser.id &&
+    target.id !== currentUser.linkedDonorId &&
+    (!target.ownerUserId || target.ownerUserId === currentUser.id);
+
+  if (currentUser.role !== 'admin' && !isCreator) {
+    res.status(403).json({ error: 'Hanya pembuat data atau Administrator yang dapat menghapus pendonor ini.' });
+    return;
+  }
   if (store.donors.length <= 1) {
     res.status(400).json({ error: 'Minimal harus ada 1 pendonor aktif.' });
     return;
   }
-  store.donors = store.donors.filter((d) => d.id !== req.params['id']);
-  appendAuditLog(store, currentUser.id, currentUser.name, 'DONOR_DELETE', `Menghapus pendonor ${req.params['id']}`);
+  store.donors = store.donors.filter((d) => d.id !== target.id);
+  for (const u of store.users) {
+    if (u.linkedDonorId === target.id) {
+      u.linkedDonorId = undefined;
+      u.updatedAt = new Date().toISOString();
+    }
+  }
+  appendAuditLog(store, currentUser.id, currentUser.name, 'DONOR_DELETE', `Menghapus pendonor ${target.id}`);
   saveStore(store);
   res.json({ ok: true });
 });

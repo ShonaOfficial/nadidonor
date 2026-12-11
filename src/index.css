@@ -6,31 +6,65 @@
 }
 
 /* Register color custom properties so browsers natively interpolate theme color tokens */
-@property --bg-canvas { syntax: '<color>'; inherits: true; initial-value: #f3f6fb; }
-@property --surface { syntax: '<color>'; inherits: true; initial-value: rgba(255, 255, 255, 0.76); }
-@property --surface-strong { syntax: '<color>'; inherits: true; initial-value: rgba(255, 255, 255, 0.92); }
-@property --surface-inset { syntax: '<color>'; inherits: true; initial-value: rgba(241, 245, 249, 0.85); }
-@property --border-hairline { syntax: '<color>'; inherits: true; initial-value: rgba(255, 255, 255, 0.9); }
-@property --border-control { syntax: '<color>'; inherits: true; initial-value: rgba(148, 163, 184, 0.3); }
-@property --text-primary { syntax: '<color>'; inherits: true; initial-value: #0f172a; }
+@property --bg-canvas { syntax: '<color>'; inherits: true; initial-value: #e6ebf2; }
+@property --surface { syntax: '<color>'; inherits: true; initial-value: #e6ebf2; }
+@property --surface-strong { syntax: '<color>'; inherits: true; initial-value: #ebeff6; }
+@property --surface-inset { syntax: '<color>'; inherits: true; initial-value: #e0e5ed; }
+@property --border-hairline { syntax: '<color>'; inherits: true; initial-value: rgba(255, 255, 255, 0.62); }
+@property --border-control { syntax: '<color>'; inherits: true; initial-value: rgba(163, 177, 198, 0.24); }
+@property --text-primary { syntax: '<color>'; inherits: true; initial-value: #1e293b; }
 @property --text-secondary { syntax: '<color>'; inherits: true; initial-value: #475569; }
 @property --text-muted { syntax: '<color>'; inherits: true; initial-value: #64748b; }
-@property --accent { syntax: '<color>'; inherits: true; initial-value: #e11d48; }
-@property --accent-hover { syntax: '<color>'; inherits: true; initial-value: #be123c; }
-@property --accent-soft { syntax: '<color>'; inherits: true; initial-value: rgba(225, 29, 72, 0.11); }
+@property --accent { syntax: '<color>'; inherits: true; initial-value: #d91c48; }
+@property --accent-hover { syntax: '<color>'; inherits: true; initial-value: #b8153b; }
+@property --accent-soft { syntax: '<color>'; inherits: true; initial-value: rgba(217, 28, 72, 0.10); }
 @property --accent-alt { syntax: '<color>'; inherits: true; initial-value: #0284c7; }
 @property --ok-bg { syntax: '<color>'; inherits: true; initial-value: rgba(16, 185, 129, 0.14); }
 @property --ok-text { syntax: '<color>'; inherits: true; initial-value: #047857; }
 @property --warn-bg { syntax: '<color>'; inherits: true; initial-value: rgba(245, 158, 11, 0.16); }
 @property --warn-text { syntax: '<color>'; inherits: true; initial-value: #b45309; }
-@property --crit-bg { syntax: '<color>'; inherits: true; initial-value: rgba(225, 29, 72, 0.14); }
+@property --crit-bg { syntax: '<color>'; inherits: true; initial-value: rgba(217, 28, 72, 0.14); }
 @property --crit-text { syntax: '<color>'; inherits: true; initial-value: #be123c; }
 
 /* =========================================================================
    DESIGN TOKENS: GLASSMORPHISM, DARK NEON, NEUMORPHISM
    ========================================================================= */
 :root,
+:root[data-theme="neumorph"] {
+  color-scheme: light;
+  --bg-canvas: #e6ebf2;
+  --surface: #e6ebf2;
+  --surface-strong: #ebeff6;
+  --surface-inset: #e0e5ed;
+  --border-hairline: rgba(255, 255, 255, 0.62);
+  --border-control: rgba(163, 177, 198, 0.24);
+  --text-primary: #1e293b;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #d91c48;
+  --accent-hover: #b8153b;
+  --accent-soft: rgba(217, 28, 72, 0.10);
+  --accent-alt: #0284c7;
+  --dropdown-bg: #eef2f7;
+  --dropdown-border: rgba(255, 255, 255, 0.9);
+  --dropdown-shadow: 0 20px 44px -10px rgba(15, 23, 42, 0.18), 8px 8px 18px #c4cbd4, -6px -6px 14px #ffffff;
+  --dropdown-hover: rgba(15, 23, 42, 0.04);
+  --dropdown-active-bg: rgba(217, 28, 72, 0.10);
+  --shadow-outset: 8px 8px 18px #c4cbd4, -8px -8px 18px #ffffff;
+  --shadow-inset: inset 5px 5px 10px #c4cbd4, inset -5px -5px 10px #ffffff;
+  --shadow-cta: 5px 5px 12px #c2c8d1, -5px -5px 12px #ffffff;
+  --blur-glass: none;
+  --focus-ring: 0 0 0 3px rgba(217, 28, 72, 0.20);
+  --ok-bg: rgba(16, 185, 129, 0.14);
+  --ok-text: #047857;
+  --warn-bg: rgba(245, 158, 11, 0.16);
+  --warn-text: #b45309;
+  --crit-bg: rgba(217, 28, 72, 0.14);
+  --crit-text: #be123c;
+}
+
 :root[data-theme="glass"] {
+  color-scheme: light;
   --bg-canvas: #f3f6fb;
   --surface: rgba(255, 255, 255, 0.76);
   --surface-strong: rgba(255, 255, 255, 0.92);
@@ -44,6 +78,11 @@
   --accent-hover: #be123c;
   --accent-soft: rgba(225, 29, 72, 0.11);
   --accent-alt: #0284c7;
+  --dropdown-bg: #ffffff;
+  --dropdown-border: rgba(203, 213, 225, 0.95);
+  --dropdown-shadow: 0 20px 44px -10px rgba(15, 23, 42, 0.18), 0 4px 14px rgba(15, 23, 42, 0.06);
+  --dropdown-hover: #f8fafc;
+  --dropdown-active-bg: rgba(225, 29, 72, 0.09);
   --shadow-outset: 0 10px 28px -6px rgba(15, 23, 42, 0.08), inset 0 1px 0 0 rgba(255, 255, 255, 0.95);
   --shadow-inset: inset 0 2px 5px rgba(15, 23, 42, 0.05);
   --shadow-cta: 0 8px 20px -4px rgba(225, 29, 72, 0.36);
@@ -58,6 +97,7 @@
 }
 
 :root[data-theme="neon"] {
+  color-scheme: dark;
   --bg-canvas: #070913;
   --surface: rgba(15, 20, 40, 0.86);
   --surface-strong: rgba(20, 27, 52, 0.95);
@@ -71,6 +111,11 @@
   --accent-hover: #ff4782;
   --accent-soft: rgba(255, 42, 109, 0.16);
   --accent-alt: #00f0ff;
+  --dropdown-bg: #0d1226;
+  --dropdown-border: rgba(0, 240, 255, 0.32);
+  --dropdown-shadow: 0 22px 48px -6px rgba(0, 0, 0, 0.88), 0 0 24px -4px rgba(0, 240, 255, 0.22);
+  --dropdown-hover: rgba(255, 255, 255, 0.06);
+  --dropdown-active-bg: rgba(255, 42, 109, 0.16);
   --shadow-outset: 0 12px 32px -4px rgba(0, 0, 0, 0.70), 0 0 18px -6px rgba(0, 240, 255, 0.18);
   --shadow-inset: inset 0 2px 6px rgba(0, 0, 0, 0.70);
   --shadow-cta: 0 0 22px rgba(255, 42, 109, 0.55), 0 4px 14px rgba(0, 0, 0, 0.55);
@@ -82,33 +127,6 @@
   --warn-text: #fbbf24;
   --crit-bg: rgba(255, 42, 109, 0.22);
   --crit-text: #ff759f;
-}
-
-:root[data-theme="neumorph"] {
-  --bg-canvas: #e6ebf2;
-  --surface: #e6ebf2;
-  --surface-strong: #ebeff6;
-  --surface-inset: #e0e5ed;
-  --border-hairline: rgba(255, 255, 255, 0.62);
-  --border-control: rgba(163, 177, 198, 0.24);
-  --text-primary: #1e293b;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
-  --accent: #d91c48;
-  --accent-hover: #b8153b;
-  --accent-soft: rgba(217, 28, 72, 0.10);
-  --accent-alt: #0284c7;
-  --shadow-outset: 8px 8px 18px #c4cbd4, -8px -8px 18px #ffffff;
-  --shadow-inset: inset 5px 5px 10px #c4cbd4, inset -5px -5px 10px #ffffff;
-  --shadow-cta: 5px 5px 12px #c2c8d1, -5px -5px 12px #ffffff;
-  --blur-glass: none;
-  --focus-ring: 0 0 0 3px rgba(217, 28, 72, 0.20);
-  --ok-bg: rgba(16, 185, 129, 0.14);
-  --ok-text: #047857;
-  --warn-bg: rgba(245, 158, 11, 0.16);
-  --warn-text: #b45309;
-  --crit-bg: rgba(217, 28, 72, 0.14);
-  --crit-text: #be123c;
 }
 
 :root {
@@ -255,7 +273,7 @@ html.theme-transitioning *::after {
 }
 
 .field-control {
-  background: var(--surface-inset);
+  background-color: var(--surface-inset);
   color: var(--text-primary);
   border: 1px solid var(--border-control);
   box-shadow: var(--shadow-inset);
@@ -278,14 +296,62 @@ html.theme-transitioning *::after {
   box-shadow: var(--shadow-inset), var(--focus-ring);
 }
 
-select.field-control option {
-  background-color: #ffffff;
-  color: #0f172a;
+select.field-control {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding-right: 2.25rem !important;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23475569' stroke-width='2.4'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+  background-size: 0.95rem 0.95rem;
 }
 
-:root[data-theme="neon"] select.field-control option {
-  background-color: #0f1428;
-  color: #f1f5f9;
+:root[data-theme="neon"] select.field-control {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23cbd5e1' stroke-width='2.4'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E");
+}
+
+select.field-control option,
+select.field-control optgroup,
+select option,
+select optgroup {
+  background-color: var(--dropdown-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+select.field-control option:checked,
+select option:checked {
+  background-color: var(--accent);
+  color: #ffffff;
+}
+
+/* Solid Elevated Popover / Dropdown Menus (zero bleed-through across all themes) */
+.dropdown-menu {
+  background-color: var(--dropdown-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--dropdown-border);
+  box-shadow: var(--dropdown-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.dropdown-item {
+  background-color: transparent;
+  color: var(--text-primary);
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 140ms ease;
+}
+
+.dropdown-item:hover {
+  background-color: var(--dropdown-hover);
+}
+
+.dropdown-item[data-active="true"] {
+  background-color: var(--dropdown-active-bg);
 }
 
 .btn-cta {
@@ -407,19 +473,37 @@ select.field-control option {
   }
 }
 
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
 @media print {
-  body * {
-    visibility: hidden;
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
-  #printable-card-area,
-  #printable-card-area * {
-    visibility: visible;
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
   }
-  #printable-card-area {
-    position: fixed;
-    left: 50%;
-    top: 18mm;
-    transform: translateX(-50%);
-    width: 85.6mm;
+
+  body::before,
+  body::after,
+  header,
+  nav {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
   }
 }

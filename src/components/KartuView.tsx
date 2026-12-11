@@ -116,6 +116,7 @@ export const KartuView: React.FC<KartuViewProps> = ({
 
   return (
     <section className="space-y-5">
+      <div className="print:hidden space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="fluid-h1 font-extrabold">Kartu Donor Digital Interaktif</h1>
@@ -487,6 +488,12 @@ export const KartuView: React.FC<KartuViewProps> = ({
                 <dt style={{ color: 'var(--text-muted)' }}>Jadwal Donor Berikutnya</dt>
                 <dd className="font-extrabold tabular-nums text-right">{elig.nextStr}</dd>
               </div>
+              {donor.createdByUserName && (donor.phoneOnlyRegistration || !donor.ownerUserId) && (
+                <div className="flex justify-between items-center gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-control)' }}>
+                  <dt style={{ color: 'var(--text-muted)' }}>Diinput Oleh (No. HP)</dt>
+                  <dd className="font-extrabold text-right">{donor.createdByUserName}</dd>
+                </div>
+              )}
             </dl>
 
             {canRecordDonation && onToggleDonorAvailability && (
@@ -520,7 +527,7 @@ export const KartuView: React.FC<KartuViewProps> = ({
                 onClick={() => window.print()}
                 className="py-2.5 px-3.5 rounded-xl text-xs font-extrabold btn-tactile shrink-0"
               >
-                Cetak Kartu
+                Cetak / PDF
               </button>
             </div>
 
@@ -632,6 +639,260 @@ export const KartuView: React.FC<KartuViewProps> = ({
               </ul>
             )}
           </div>
+        </div>
+      </div>
+      </div>
+
+      {/* Dedicated Flat 2D Print/PDF Sheet (Single Page A4, CR80 Card Size, No 3D Mirror Overlap) */}
+      <div id="printable-card-sheet" className="hidden print:block w-full text-slate-900 space-y-4">
+        {/* Print Header */}
+        <div className="flex items-center justify-between border-b-2 border-rose-600 pb-2.5">
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-widest text-rose-600">
+              NadiDonor Official Donor Card
+            </p>
+            <h1 className="text-lg font-extrabold text-slate-900 leading-tight">
+              Kartu Pendonor Darah Digital
+            </h1>
+          </div>
+          <div className="text-right text-[10px] text-slate-600 space-y-0.5">
+            <p className="font-extrabold text-slate-900 tabular-nums">ID: {donor.id}</p>
+            <p>Dicetak: {formatDateID(todayStr)}</p>
+            <p className="text-rose-600 font-bold">https://nadidonor.my.id</p>
+          </div>
+        </div>
+
+        {/* Side-by-Side CR80 Front & Back Cards (85.6mm x 54mm) */}
+        <div className="grid grid-cols-2 gap-4 items-start justify-items-center py-1">
+          {/* FRONT CARD (CR80) */}
+          <div className="space-y-1.5">
+            <p className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500 text-center">
+              Sisi Depan (Ukuran Standar 85,6 × 54 mm)
+            </p>
+            <div className="p-1.5 border border-dashed border-slate-400 rounded-xl inline-block">
+              <div
+                className="w-[85.6mm] h-[54mm] rounded-xl p-3.5 flex flex-col justify-between text-white overflow-hidden relative border border-slate-300"
+                style={{ background: pal.bg }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold tracking-tight block leading-none">
+                      NadiDonor
+                    </span>
+                    <span className="text-[7px] uppercase tracking-widest text-white/85 font-bold block mt-0.5">
+                      Kartu Pendonor Digital
+                    </span>
+                  </div>
+                  <div className="bg-white text-slate-900 rounded-lg px-2 py-0.5 text-center min-w-[44px]">
+                    <span className="text-[6px] font-extrabold uppercase text-slate-500 block leading-none">
+                      Gol. Darah
+                    </span>
+                    <span className="text-sm font-extrabold text-rose-600 tabular-nums leading-tight block">
+                      {donor.bloodType}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 my-auto py-1">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 bg-white/20 border border-white/40 flex items-center justify-center">
+                      {avatarSrc ? (
+                        <img
+                          src={avatarSrc}
+                          alt={donor.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-xs font-extrabold">{donorInitials || 'ND'}</span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[7px] uppercase tracking-wider text-white/80 block leading-none">
+                        ID Pendonor
+                      </span>
+                      <span className="text-[10px] font-extrabold tabular-nums block mt-0.5">
+                        {donor.id}
+                      </span>
+                      <span className="text-[7px] uppercase tracking-wider text-white/80 block mt-1 leading-none">
+                        Nama Lengkap
+                      </span>
+                      <p className="text-xs font-extrabold truncate leading-tight mt-0.5">
+                        {donor.name}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="bg-white p-1 rounded-lg shrink-0 w-11 h-11 flex items-center justify-center">
+                    <QrCodeImage data={qrPayload} size={240} alt={`QR ${donor.id}`} />
+                  </div>
+                </div>
+
+                <div className="pt-1 border-t border-white/25 space-y-0.5">
+                  <div className="flex items-center justify-between text-[8px]">
+                    <div>
+                      <span className="text-white/75 block text-[6px] uppercase">Terbit</span>
+                      <span className="font-bold tabular-nums">{formatDateID(donor.registeredAt)}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/75 block text-[6px] uppercase">Domisili</span>
+                      <span className="font-bold truncate max-w-[90px] block">{donor.city}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-white/75 block text-[6px] uppercase">Kelayakan</span>
+                      <span className="font-extrabold">{elig.label}</span>
+                    </div>
+                  </div>
+                  <p className="text-[6.5px] text-center text-white/85 font-semibold">
+                    Kartu Digital Resmi · Dicetak di https://nadidonor.my.id
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* BACK CARD (CR80) */}
+          <div className="space-y-1.5">
+            <p className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500 text-center">
+              Sisi Belakang (Matriks Transfusi)
+            </p>
+            <div className="p-1.5 border border-dashed border-slate-400 rounded-xl inline-block">
+              <div className="w-[85.6mm] h-[54mm] rounded-xl p-3.5 bg-slate-900 text-slate-100 border border-slate-700 flex flex-col justify-between overflow-hidden">
+                <div className="flex items-center justify-between border-b border-slate-700 pb-1.5">
+                  <div>
+                    <span className="text-[8.5px] font-extrabold text-rose-400 tracking-wider block">
+                      MATRIKS KOMPATIBILITAS TRANSFUSI
+                    </span>
+                    <p className="text-[7px] text-slate-400">Standar Sel Darah Merah (PRC / WB)</p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-rose-500/25 text-rose-200 font-extrabold text-[10px] tabular-nums">
+                    {donor.bloodType}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 my-auto py-1">
+                  <div className="bg-slate-800 border border-slate-700 rounded-lg p-2">
+                    <span className="text-[7px] font-bold uppercase text-emerald-400 block">
+                      Dapat Mendonor Ke:
+                    </span>
+                    <p className="text-[10px] font-extrabold text-white mt-0.5 tabular-nums leading-tight">
+                      {rules.rbcTo.join(', ')}
+                    </p>
+                  </div>
+                  <div className="bg-slate-800 border border-slate-700 rounded-lg p-2">
+                    <span className="text-[7px] font-bold uppercase text-sky-400 block">
+                      Dapat Menerima Dari:
+                    </span>
+                    <p className="text-[10px] font-extrabold text-white mt-0.5 tabular-nums leading-tight">
+                      {rules.rbcFrom.join(', ')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-0.5 text-[7.5px] text-slate-300 border-t border-slate-700 pt-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Total Kontribusi:</span>
+                    <strong className="text-emerald-400 tabular-nums">
+                      {count} Kantong ({count * 3} Nyawa)
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Kontak Darurat / WA:</span>
+                    <strong className="text-white tabular-nums">{donor.phone || '-'}</strong>
+                  </div>
+                  <p className="text-[6.5px] text-slate-400 text-center pt-0.5">
+                    Kartu Digital Resmi · Dicetak di https://nadidonor.my.id
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Structured Clinical & History Summary */}
+        <div className="border border-slate-300 rounded-2xl p-4 bg-slate-50 space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-rose-600">
+              Ringkasan Data &amp; Verifikasi Pendonor
+            </h2>
+            <span className="text-[10px] font-bold text-slate-500">
+              {milestone.title} ({milestone.tier})
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11px]">
+            <div className="flex justify-between border-b border-slate-200/70 pb-1">
+              <span className="text-slate-500">Nama Lengkap</span>
+              <strong className="text-slate-900">{donor.name}</strong>
+            </div>
+            <div className="flex justify-between border-b border-slate-200/70 pb-1">
+              <span className="text-slate-500">ID Pendonor</span>
+              <strong className="text-slate-900 tabular-nums">{donor.id}</strong>
+            </div>
+            <div className="flex justify-between border-b border-slate-200/70 pb-1">
+              <span className="text-slate-500">Golongan Darah</span>
+              <strong className="text-rose-600 tabular-nums">{donor.bloodType}</strong>
+            </div>
+            <div className="flex justify-between border-b border-slate-200/70 pb-1">
+              <span className="text-slate-500">Domisili</span>
+              <strong className="text-slate-900">{donor.city}</strong>
+            </div>
+            <div className="flex justify-between border-b border-slate-200/70 pb-1">
+              <span className="text-slate-500">No. WhatsApp / HP</span>
+              <strong className="text-slate-900 tabular-nums">{donor.phone || '-'}</strong>
+            </div>
+            <div className="flex justify-between border-b border-slate-200/70 pb-1">
+              <span className="text-slate-500">Status Kelayakan</span>
+              <strong className="text-slate-900">{elig.label}</strong>
+            </div>
+            <div className="flex justify-between border-b border-slate-200/70 pb-1">
+              <span className="text-slate-500">Biometrik</span>
+              <strong className="text-slate-900 tabular-nums">
+                {donor.weight > 0 ? `${donor.weight} kg` : '- kg'} / {age !== null ? `${age} thn` : '- thn'}
+              </strong>
+            </div>
+            <div className="flex justify-between border-b border-slate-200/70 pb-1">
+              <span className="text-slate-500">Jadwal Donor Berikutnya</span>
+              <strong className="text-slate-900 tabular-nums">{elig.nextStr}</strong>
+            </div>
+          </div>
+
+          <p className="text-[10px] text-slate-600 leading-relaxed">
+            <strong>Profil Kompatibilitas:</strong> {rules.desc}
+          </p>
+
+          {history.length > 0 && (
+            <div className="pt-1">
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                Riwayat Donasi Terakhir ({history.length} Catatan)
+              </p>
+              <table className="w-full text-[10px] border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-300 text-slate-500 text-left">
+                    <th className="py-1 pr-2">Tanggal</th>
+                    <th className="py-1 pr-2">Lokasi UTD / RS</th>
+                    <th className="py-1 pr-2">Komponen</th>
+                    <th className="py-1 text-right">Catatan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.slice(0, 5).map((item) => (
+                    <tr key={item.id} className="border-b border-slate-200/80 last:border-b-0">
+                      <td className="py-1 pr-2 font-bold tabular-nums">{formatDateID(item.date)}</td>
+                      <td className="py-1 pr-2 font-semibold">{item.location}</td>
+                      <td className="py-1 pr-2">
+                        {item.component} ({item.bags} ktg)
+                      </td>
+                      <td className="py-1 text-right text-slate-600">{item.note || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <p className="text-[9px] text-slate-500 text-center pt-1 border-t border-slate-200">
+            Petunjuk: Gunting kartu sisi depan &amp; belakang di atas mengikuti garis putus-putus, lipat menjadi dua, lalu laminating. Verifikasi resmi tersedia melalui kode QR di https://nadidonor.my.id
+          </p>
         </div>
       </div>
     </section>

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BLOOD_TYPES } from '../constants/nadidonor';
-import type { AuthConfig, AuthUser, BloodType } from '../types/nadidonor';
+import type { AuthConfig, AuthUser, BloodType, Donor } from '../types/nadidonor';
 
 declare global {
   interface Window {
@@ -25,6 +25,7 @@ interface AuthModalProps {
   open: boolean;
   initialMode?: 'login' | 'register';
   authConfig: AuthConfig;
+  claimDonor?: Donor | null;
   onClose: () => void;
   onAuthenticated: (user: AuthUser, message?: string) => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
@@ -37,6 +38,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   initialMode = 'login',
   authConfig,
+  claimDonor = null,
   onClose,
   onAuthenticated,
   onShowToast,
@@ -67,15 +69,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   useEffect(() => {
     if (open) {
-      setMode(initialMode);
+      setMode(claimDonor ? 'register' : initialMode);
       setErrorMsg('');
       setTurnstileToken('');
       setPassword('');
       setConfirmPassword('');
-      setCannotDonate(false);
-      setUnavailableReason('');
+      setCannotDonate(claimDonor ? claimDonor.donorAvailable === false : false);
+      setUnavailableReason(claimDonor?.donorUnavailableReason || '');
+      if (claimDonor) {
+        setName(claimDonor.name || '');
+        setPhone(claimDonor.phone || '');
+        setCity(claimDonor.city || 'Kab. Landak');
+        setBloodType(claimDonor.bloodType || 'O+');
+      }
     }
-  }, [open, initialMode]);
+  }, [open, initialMode, claimDonor]);
 
   useEffect(() => {
     return () => {
@@ -302,6 +310,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               donorAvailable: !cannotDonate,
               donorUnavailableReason: cannotDonate ? unavailableReason.trim() : '',
               turnstileToken,
+              claimDonorId: claimDonor?.id || undefined,
             }
           : { email, password, turnstileToken };
 
@@ -312,7 +321,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         body: JSON.stringify(bodyPayload),
       });
 
-      const data = (await resp.json()) as { user?: AuthUser; error?: string };
+      const data = (await resp.json()) as {
+        user?: AuthUser;
+        claimedDonor?: Donor | null;
+        claimNotice?: string;
+        error?: string;
+      };
       if (!resp.ok || !data.user) {
         setErrorMsg(data.error || 'Autentikasi gagal. Periksa kembali data Anda.');
         if (widgetIdRef.current && window.turnstile?.reset) {
@@ -326,8 +340,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setLinkedGoogleEmail('');
       }
       onShowToast(
-        mode === 'register' ? 'Akun Terdaftar' : 'Berhasil Masuk',
-        `Halo ${data.user.name}, akun Anda kini aktif.`
+        data.claimedDonor
+          ? 'Akun Terdaftar & Kartu Diklaim'
+          : mode === 'register'
+            ? 'Akun Terdaftar'
+            : 'Berhasil Masuk',
+        data.claimedDonor
+          ? `Halo ${data.user.name}, kartu ${data.claimedDonor.id} (${data.claimedDonor.phone}) kini resmi menjadi milik Anda.`
+          : data.claimNotice || `Halo ${data.user.name}, akun Anda kini aktif.`
       );
       onAuthenticated(data.user);
       onClose();
@@ -449,6 +469,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             Daftar Baru
           </button>
         </div>
+
+        {claimDonor && (
+          <div
+            className="surface-inset rounded-2xl p-3.5 mb-3.5 border space-y-1"
+            style={{ borderColor: 'var(--accent)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                Klaim Nomor &amp; Kartu Direktori
+              </span>
+              <span className="pill-ok px-2 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums">
+                {claimDonor.bloodType}
+              </span>
+            </div>
+            <p className="text-xs font-extrabold">
+              {claimDonor.name} · <span className="tabular-nums">{claimDonor.phone}</span>
+            </p>
+            <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              Selesaikan pendaftaran atau masuk dengan Google untuk langsung menjadikan kartu{' '}
+              <strong>{claimDonor.id}</strong> milik akun Anda.
+            </p>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="pill-crit rounded-2xl px-3.5 py-2.5 text-xs font-bold mb-3.5">{errorMsg}</div>

@@ -437,6 +437,9 @@ export const CompatibleDonorsModal: React.FC<CompatibleDonorsModalProps> = ({
                   <p className="text-sm font-extrabold mt-1 truncate">{donor.name}</p>
                   <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                     {donor.city} · {donor.phone} · {donor.donationCount}x donor
+                    {donor.createdByUserName && (donor.phoneOnlyRegistration || !donor.ownerUserId)
+                      ? ` · Diinput oleh ${donor.createdByUserName}`
+                      : ''}
                   </p>
                   {eligibility.unavailable && donor.donorUnavailableReason && (
                     <p className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--accent)' }}>

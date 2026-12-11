@@ -39,6 +39,8 @@ interface DaftarViewProps {
   onSelectDonorCard: (donorId: string) => void;
   onOpenEditDonor: (donor: Donor) => void;
   onDeleteDonor: (donorId: string) => void;
+  onClaimDonor: (donor: Donor) => Promise<boolean>;
+  onStartClaimRegister: (donor: Donor) => void;
   onOpenAuthModal: (mode?: 'login' | 'register') => void;
   onSwitchTab: (tab: TabId) => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
@@ -52,6 +54,8 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
   onSelectDonorCard,
   onOpenEditDonor,
   onDeleteDonor,
+  onClaimDonor,
+  onStartClaimRegister,
   onOpenAuthModal,
   onShowToast,
 }) => {
@@ -93,6 +97,10 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
     linkToMyAccount: boolean;
   } | null>(null);
   const [resolvingSingleConflict, setResolvingSingleConflict] = useState(false);
+
+  // Claim Unowned Directory Donor Modal State
+  const [pendingClaimDonor, setPendingClaimDonor] = useState<Donor | null>(null);
+  const [claimingDonor, setClaimingDonor] = useState(false);
 
   // Directory Filter State
   const [dirSearch, setDirSearch] = useState('');
@@ -1339,7 +1347,21 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                     currentUser!.linkedDonorId === d.id ||
                     (Boolean(d.ownerUserId) && d.ownerUserId === currentUser!.id) ||
                     (Boolean(d.createdByUserId) && d.createdByUserId === currentUser!.id));
-                const canDelete = Boolean(currentUser?.role === 'admin' && donors.length > 1);
+                const isCreatorOwnedDir =
+                  Boolean(currentUser) &&
+                  Boolean(d.createdByUserId) &&
+                  d.createdByUserId === currentUser!.id &&
+                  d.id !== currentUser!.linkedDonorId &&
+                  (!d.ownerUserId || d.ownerUserId === currentUser!.id);
+                const canDelete = Boolean(
+                  currentUser && donors.length > 1 && (currentUser.role === 'admin' || isCreatorOwnedDir)
+                );
+                const showCreatorTag = Boolean(
+                  d.createdByUserName && (d.phoneOnlyRegistration || !d.ownerUserId)
+                );
+                const isClaimable = Boolean(
+                  !d.ownerUserId && (!currentUser || !myLinkedDonor)
+                );
 
                 return (
                   <article key={d.id} className="surface-card rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-3">
@@ -1401,6 +1423,21 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                             {d.donationCount || 0} Kantong · {formatDateID(d.lastDonorDate)}
                           </span>
                         </div>
+                        {showCreatorTag && (
+                          <div
+                            className="flex justify-between items-center gap-2 pt-1 border-t text-[11px]"
+                            style={{ borderColor: 'var(--border-control)' }}
+                          >
+                            <span style={{ color: 'var(--text-muted)' }}>Diinput oleh (No. HP):</span>
+                            <span
+                              className="font-extrabold truncate max-w-[165px]"
+                              style={{ color: 'var(--text-primary)' }}
+                              title={`Didaftarkan oleh akun ${d.createdByUserName}`}
+                            >
+                              {d.createdByUserName}
+                            </span>
+                          </div>
+                        )}
                         {dElig.unavailable && d.donorUnavailableReason && (
                           <div className="pt-1 border-t text-[11px]" style={{ borderColor: 'var(--border-control)', color: 'var(--text-secondary)' }}>
                             Catatan: {d.donorUnavailableReason}
@@ -1409,32 +1446,51 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-control)' }}>
-                      <button
-                        type="button"
-                        onClick={() => onSelectDonorCard(d.id)}
-                        className="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold btn-cta min-h-[40px]"
-                      >
-                        Buka Kartu ID
-                      </button>
-                      {canEdit && (
+                    <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-control)' }}>
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => onOpenEditDonor(d)}
-                          className="py-2 px-3 rounded-xl text-xs font-extrabold btn-tactile min-h-[40px]"
+                          onClick={() => onSelectDonorCard(d.id)}
+                          className="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold btn-cta min-h-[40px]"
                         >
-                          Edit
+                          Buka Kartu ID
                         </button>
-                      )}
-                      {canDelete && (
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenEditDonor(d)}
+                            className="py-2 px-3 rounded-xl text-xs font-extrabold btn-tactile min-h-[40px]"
+                          >
+                            Edit
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteDonor(d.id)}
+                            className="py-2 px-2.5 rounded-xl text-xs font-extrabold btn-tactile min-h-[40px]"
+                            aria-label={`Hapus pendonor ${d.name}`}
+                            title="Hapus pendonor"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                      {isClaimable && (
                         <button
                           type="button"
-                          onClick={() => onDeleteDonor(d.id)}
-                          className="py-2 px-2.5 rounded-xl text-xs font-extrabold btn-tactile min-h-[40px]"
-                          aria-label={`Hapus pendonor ${d.name}`}
-                          title="Hapus pendonor"
+                          onClick={() => {
+                            if (!currentUser) {
+                              onStartClaimRegister(d);
+                            } else {
+                              setPendingClaimDonor(d);
+                            }
+                          }}
+                          className="w-full py-2 px-3 rounded-xl text-xs font-extrabold btn-tactile min-h-[38px]"
                         >
-                          ✕
+                          {currentUser
+                            ? 'Ini Nomor Saya — Klaim Jadi Kartu Pribadi'
+                            : 'Ini Nomor Saya — Klaim & Daftar Akun'}
                         </button>
                       )}
                     </div>
@@ -1550,6 +1606,86 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                 className="btn-cta px-4 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
               >
                 {resolvingSingleConflict ? 'Menyimpan...' : 'Simpan Data Baru (Timpa Lama)'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Claim Unowned Directory Donor Confirmation Modal (Logged-in User without Personal Card) */}
+      {pendingClaimDonor && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="claim-donor-title"
+        >
+          <div className="surface-card rounded-3xl w-full max-w-md p-5 sm:p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="pill-ok px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase">
+                  Klaim Data Pendonor
+                </span>
+                <h2 id="claim-donor-title" className="fluid-h2 font-extrabold mt-1">
+                  Jadikan Kartu Ini Milik Anda?
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Data pendonor ini akan langsung tertaut sebagai Kartu Pendonor Pribadi akun Anda dan aman dari perubahan akun lain.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingClaimDonor(null)}
+                className="btn-tactile min-h-0 px-2.5 py-1 rounded-xl text-xs font-extrabold shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="surface-inset rounded-2xl p-4 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-extrabold text-sm">{pendingClaimDonor.name}</span>
+                <span className="pill-crit px-2 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums">
+                  {pendingClaimDonor.bloodType}
+                </span>
+              </div>
+              <p className="font-bold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                No. HP / WA: {pendingClaimDonor.phone}
+              </p>
+              <p style={{ color: 'var(--text-secondary)' }}>
+                Domisili: <strong>{pendingClaimDonor.city}</strong> · ID: <span className="tabular-nums">{pendingClaimDonor.id}</span>
+              </p>
+              {pendingClaimDonor.createdByUserName && (
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Diinput sebelumnya oleh: {pendingClaimDonor.createdByUserName}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-control)' }}>
+              <button
+                type="button"
+                disabled={claimingDonor}
+                onClick={() => setPendingClaimDonor(null)}
+                className="btn-tactile px-4 py-2.5 rounded-xl text-xs font-bold"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={claimingDonor}
+                onClick={async () => {
+                  setClaimingDonor(true);
+                  try {
+                    const ok = await onClaimDonor(pendingClaimDonor);
+                    if (ok) setPendingClaimDonor(null);
+                  } finally {
+                    setClaimingDonor(false);
+                  }
+                }}
+                className="btn-cta px-4 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+              >
+                {claimingDonor ? 'Mengklaim...' : 'Ya, Ini Nomor Saya — Klaim Kartu'}
               </button>
             </div>
           </div>

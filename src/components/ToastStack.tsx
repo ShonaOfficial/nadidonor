@@ -10,7 +10,7 @@ export const ToastStack: React.FC<ToastStackProps> = ({ toasts, onDismiss }) => 
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-16 desk:top-auto desk:bottom-5 right-3 left-3 desk:left-auto desk:right-5 z-50 flex flex-col gap-2 desk:max-w-sm pointer-events-none">
+    <div className="fixed top-16 desk:top-auto desk:bottom-5 right-3 left-3 desk:left-auto desk:right-5 z-50 flex flex-col gap-2 desk:max-w-sm pointer-events-none print:hidden">
       {toasts.map((t) => (
         <div
           key={t.id}

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BLOOD_TYPES } from '../constants/nadidonor';
 import type { AuthUser, BloodType, BookingTicket, Donor, TabId } from '../types/nadidonor';
+import { downloadDonorsAsContactsCsv, downloadDonorsAsVcf } from '../utils/contactExport';
 import { uploadMediaToServer } from '../utils/mediaUpload';
 import { formatDateID } from '../utils/medical';
 
@@ -54,6 +55,14 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   const [adminDonationNote, setAdminDonationNote] = useState('Dicatat Admin melalui Panel Pengguna');
   const [recordingForUser, setRecordingForUser] = useState(false);
 
+  // Managed Donors (User's registered/phone-only donors: CSV Contact Backup & Bulk Delete)
+  const [donorSearch, setDonorSearch] = useState('');
+  const [donorBloodFilter, setDonorBloodFilter] = useState<BloodType | 'ALL'>('ALL');
+  const [donorScope, setDonorScope] = useState<'mine' | 'all'>('mine');
+  const [selectedDonorIds, setSelectedDonorIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadAdminUsers = useCallback(async () => {
@@ -87,6 +96,52 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
       }
     }
   }, [user, loadAdminUsers]);
+
+  const mySubmittedDonors = useMemo(() => {
+    if (!user) return [];
+    const base =
+      user.role === 'admin' && donorScope === 'all'
+        ? donors
+        : donors.filter(
+            (d) =>
+              d.createdByUserId === user.id ||
+              (d.ownerUserId === user.id && d.id !== user.linkedDonorId)
+          );
+    return base;
+  }, [user, donors, donorScope]);
+
+  const filteredManagedDonors = useMemo(() => {
+    const q = donorSearch.trim().toLowerCase();
+    return mySubmittedDonors.filter((d) => {
+      if (donorBloodFilter !== 'ALL' && d.bloodType !== donorBloodFilter) return false;
+      if (q) {
+        const hay = `${d.name} ${d.phone} ${d.city} ${d.bloodType} ${d.id} ${d.createdByUserName || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [mySubmittedDonors, donorSearch, donorBloodFilter]);
+
+  const isDonorDeletableByUser = useCallback(
+    (d: Donor) => {
+      if (!user) return false;
+      if (user.role === 'admin') return donors.length > 1;
+      const isPersonalCard =
+        d.id === user.linkedDonorId || (Boolean(d.ownerUserId) && d.ownerUserId !== user.id);
+      return Boolean(d.createdByUserId === user.id && !isPersonalCard);
+    },
+    [user, donors.length]
+  );
+
+  const deletableFilteredIds = useMemo(
+    () => filteredManagedDonors.filter(isDonorDeletableByUser).map((d) => d.id),
+    [filteredManagedDonors, isDonorDeletableByUser]
+  );
+
+  useEffect(() => {
+    const validIds = new Set(mySubmittedDonors.map((d) => d.id));
+    setSelectedDonorIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [mySubmittedDonors]);
 
   if (!user) {
     return (
@@ -284,9 +339,97 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
   };
 
   const selectedTargetUser = adminUsers.find((u) => u.id === targetUserId) || null;
+  const selectedSet = new Set(selectedDonorIds);
+  const selectedDeletableIds = selectedDonorIds.filter((id) => {
+    const found = mySubmittedDonors.find((d) => d.id === id);
+    return found ? isDonorDeletableByUser(found) : false;
+  });
+  const exportTargetDonors =
+    selectedDonorIds.length > 0
+      ? filteredManagedDonors.filter((d) => selectedSet.has(d.id))
+      : filteredManagedDonors;
+  const allFilteredDeletableSelected =
+    deletableFilteredIds.length > 0 && deletableFilteredIds.every((id) => selectedSet.has(id));
+
+  const toggleSelectDonor = (id: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedDonorIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllDeletable = () => {
+    setConfirmBulkDelete(false);
+    if (allFilteredDeletableSelected) {
+      const drop = new Set(deletableFilteredIds);
+      setSelectedDonorIds((prev) => prev.filter((id) => !drop.has(id)));
+    } else {
+      setSelectedDonorIds((prev) => Array.from(new Set([...prev, ...deletableFilteredIds])));
+    }
+  };
+
+  const handleBackupCsvContacts = () => {
+    if (exportTargetDonors.length === 0) {
+      onShowToast('Belum Ada Data', 'Tidak ada pendonor yang dipilih atau cocok untuk dibackup.', true);
+      return;
+    }
+    downloadDonorsAsContactsCsv(exportTargetDonors, 'nadidonor-pendonor');
+    onShowToast(
+      'Backup CSV Kontak Diunduh',
+      `${exportTargetDonors.length} kontak diekspor dalam format CSV Google Contacts (siap diimpor ke kontak HP atau diimpor ulang ke NadiDonor).`
+    );
+  };
+
+  const handleBackupVcfContacts = () => {
+    if (exportTargetDonors.length === 0) {
+      onShowToast('Belum Ada Data', 'Tidak ada pendonor yang dipilih atau cocok untuk diekspor.', true);
+      return;
+    }
+    downloadDonorsAsVcf(exportTargetDonors, 'nadidonor-pendonor');
+    onShowToast(
+      'File VCF Kontak Diunduh',
+      `${exportTargetDonors.length} kontak diekspor dalam format .vcf untuk impor langsung di Android/iPhone.`
+    );
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (selectedDeletableIds.length === 0) return;
+    setBulkDeleting(true);
+    try {
+      const resp = await fetch('/api/donors/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ ids: selectedDeletableIds }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        deletedCount?: number;
+        skippedCount?: number;
+        error?: string;
+      };
+      if (!resp.ok || !data.deletedCount) {
+        onShowToast('Gagal Menghapus Massal', data.error || 'Terjadi kesalahan saat menghapus pendonor.', true);
+        return;
+      }
+      setSelectedDonorIds([]);
+      setConfirmBulkDelete(false);
+      await onRefreshPlatformData();
+      onShowToast(
+        'Pendonor Dihapus Massal',
+        `${data.deletedCount} data pendonor berhasil dihapus${
+          data.skippedCount ? ` (${data.skippedCount} dilewati)` : ''
+        }.`
+      );
+    } catch {
+      onShowToast('Koneksi Bermasalah', 'Gagal menghubungi server untuk penghapusan massal.', true);
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
 
   return (
-    <div className="grid grid-cols-1 desk:grid-cols-12 gap-5">
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 desk:grid-cols-12 gap-5">
       {/* Left Column: Identity Card & Role Actions */}
       <aside className="desk:col-span-5 space-y-5">
         <div className="surface-card rounded-3xl p-5 sm:p-6">
@@ -719,6 +862,286 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        )}
+      </div>
+      </div>
+
+      {/* Managed Registered Donors: Smartphone Contact CSV Backup & Bulk Delete */}
+      <div className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b" style={{ borderColor: 'var(--border-control)' }}>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="fluid-h2 font-extrabold">
+                Pendonor yang Anda Daftarkan ({mySubmittedDonors.length})
+              </h2>
+              <span className="pill-ok px-2.5 py-0.5 rounded-full text-[10px] font-extrabold">
+                Backup CSV Kontak HP &amp; Hapus Massal
+              </span>
+            </div>
+            <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+              Kelola pendonor yang Anda input (termasuk input via nomor HP). Anda bisa membackup daftar menjadi{' '}
+              <strong>CSV format Google Contacts</strong> untuk langsung diimpor ke kontak smartphone, atau menghapusnya secara massal.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {user.role === 'admin' && (
+              <div className="surface-inset p-1 rounded-xl flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setDonorScope('mine')}
+                  className="px-3 py-1 rounded-lg text-[11px] font-extrabold transition"
+                  style={
+                    donorScope === 'mine'
+                      ? { background: 'var(--accent)', color: '#ffffff' }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                >
+                  Inputan Saya
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDonorScope('all')}
+                  className="px-3 py-1 rounded-lg text-[11px] font-extrabold transition"
+                  style={
+                    donorScope === 'all'
+                      ? { background: 'var(--accent)', color: '#ffffff' }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                >
+                  Semua Direktori
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => onSwitchTab('daftar')}
+              className="btn-tactile px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap"
+            >
+              + Tambah / Impor Pendonor
+            </button>
+          </div>
+        </div>
+
+        {mySubmittedDonors.length === 0 ? (
+          <div className="surface-inset rounded-2xl p-6 text-center space-y-2">
+            <p className="text-sm font-extrabold">Belum ada pendonor yang Anda daftarkan dari akun ini.</p>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              Pendonor yang Anda tambahkan lewat form Tambah Pendonor maupun Impor Teks/CSV akan otomatis muncul di sini lengkap dengan penanda akun penginput.
+            </p>
+            <button
+              type="button"
+              onClick={() => onSwitchTab('daftar')}
+              className="btn-cta px-4 py-2 rounded-xl text-xs font-extrabold mt-1"
+            >
+              Tambah Pendonor Sekarang
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {/* Filter & Action Toolbar */}
+            <div className="flex flex-col desk:flex-row gap-2.5 items-stretch desk:items-center justify-between">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <input
+                  type="text"
+                  value={donorSearch}
+                  onChange={(e) => setDonorSearch(e.target.value)}
+                  placeholder="Cari nama, nomor HP, kota, atau ID pendonor..."
+                  className="field-control flex-1 min-w-[200px] rounded-xl px-3.5 py-2 text-xs sm:text-sm"
+                />
+                <select
+                  value={donorBloodFilter}
+                  onChange={(e) => setDonorBloodFilter(e.target.value as BloodType | 'ALL')}
+                  className="field-control rounded-xl px-3 py-2 text-xs font-bold"
+                >
+                  <option value="ALL">Semua Gol.</option>
+                  {BLOOD_TYPES.map((bt) => (
+                    <option key={bt} value={bt}>
+                      {bt}
+                    </option>
+                  ))}
+                </select>
+                {deletableFilteredIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={toggleSelectAllDeletable}
+                    className="btn-tactile px-3 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap"
+                  >
+                    {allFilteredDeletableSelected
+                      ? `Batal Pilih (${deletableFilteredIds.length})`
+                      : `Pilih Semua (${deletableFilteredIds.length})`}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={exportTargetDonors.length === 0}
+                  onClick={handleBackupCsvContacts}
+                  className="btn-cta px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
+                >
+                  Backup CSV Kontak ({exportTargetDonors.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={exportTargetDonors.length === 0}
+                  onClick={handleBackupVcfContacts}
+                  className="btn-tactile px-3 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
+                >
+                  Ekspor VCF (.vcf)
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedDeletableIds.length === 0 || bulkDeleting}
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap transition disabled:opacity-45 pill-crit"
+                >
+                  Hapus Massal ({selectedDeletableIds.length})
+                </button>
+              </div>
+            </div>
+
+            {/* Inline Bulk Delete Confirmation Bar */}
+            {confirmBulkDelete && selectedDeletableIds.length > 0 && (
+              <div
+                className="surface-inset rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border"
+                style={{ borderColor: 'var(--accent)' }}
+              >
+                <div className="text-xs">
+                  <p className="font-extrabold" style={{ color: 'var(--accent)' }}>
+                    Konfirmasi Hapus Massal ({selectedDeletableIds.length} Pendonor)
+                  </p>
+                  <p style={{ color: 'var(--text-secondary)' }}>
+                    Data pendonor yang dicentang akan dihapus permanen dari direktori. Disarankan unduh Backup CSV terlebih dahulu.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={bulkDeleting}
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="btn-tactile px-3 py-2 rounded-xl text-xs font-bold"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkDeleting}
+                    onClick={() => void handleConfirmBulkDelete()}
+                    className="btn-cta px-4 py-2 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                  >
+                    {bulkDeleting ? 'Menghapus...' : `Ya, Hapus ${selectedDeletableIds.length} Data`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              Tips impor ke HP: File <strong>CSV</strong> memakai format standar <strong>Google Contacts</strong> (kolom{' '}
+              <code>Name</code>, <code>Phone 1 - Value</code>, <code>Organization Name</code>, <code>Address 1 - City</code>) — buka{' '}
+              <strong>contacts.google.com → Impor</strong> untuk otomatis masuk ke kontak Android/iPhone. Gunakan{' '}
+              <strong>Ekspor VCF</strong> jika ingin langsung membuka/impor dari aplikasi Kontak di ponsel.
+            </p>
+
+            {filteredManagedDonors.length === 0 ? (
+              <div className="surface-inset rounded-2xl p-5 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                Tidak ada pendonor yang cocok dengan kata kunci atau filter golongan darah tersebut.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl surface-inset p-2 sm:p-3">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b" style={{ borderColor: 'var(--border-control)', color: 'var(--text-muted)' }}>
+                      <th className="py-2 px-2 w-9">
+                        <input
+                          type="checkbox"
+                          aria-label="Pilih semua pendonor yang bisa dihapus"
+                          checked={allFilteredDeletableSelected}
+                          disabled={deletableFilteredIds.length === 0}
+                          onChange={toggleSelectAllDeletable}
+                          className="w-4 h-4 accent-rose-600 rounded cursor-pointer"
+                        />
+                      </th>
+                      <th className="py-2 px-2">Pendonor &amp; Tanda Input</th>
+                      <th className="py-2 px-2">No. HP / WA</th>
+                      <th className="py-2 px-2">Gol.</th>
+                      <th className="py-2 px-2">Domisili</th>
+                      <th className="py-2 px-2 text-right">Kartu</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredManagedDonors.map((d) => {
+                      const canDelete = isDonorDeletableByUser(d);
+                      const checked = selectedSet.has(d.id);
+                      const isPersonalCard = d.id === user.linkedDonorId || d.ownerUserId === user.id;
+                      const isPhoneOnly = Boolean(d.phoneOnlyRegistration || !d.ownerUserId);
+
+                      return (
+                        <tr
+                          key={d.id}
+                          className="border-b last:border-b-0 transition"
+                          style={{ borderColor: 'var(--border-control)' }}
+                        >
+                          <td className="py-2.5 px-2 align-middle">
+                            {canDelete ? (
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleSelectDonor(d.id)}
+                                aria-label={`Pilih ${d.name}`}
+                                className="w-4 h-4 accent-rose-600 rounded cursor-pointer"
+                              />
+                            ) : (
+                              <span
+                                className="text-[10px] font-bold px-1.5 py-0.5 rounded surface-card"
+                                title="Kartu Pribadi tidak dihapus lewat hapus massal"
+                              >
+                                Pribadi
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-2 min-w-[180px]">
+                            <div className="font-extrabold text-xs sm:text-sm">{d.name}</div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                              <span className="tabular-nums font-bold">{d.id}</span>
+                              {isPersonalCard && (
+                                <span className="pill-ok px-1.5 py-0.5 rounded font-extrabold">Kartu Pribadi</span>
+                              )}
+                              {isPhoneOnly && (
+                                <span className="pill-warn px-1.5 py-0.5 rounded font-extrabold">
+                                  Input No. HP{d.createdByUserName ? ` · ${d.createdByUserName}` : ''}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 font-bold tabular-nums whitespace-nowrap">{d.phone || '-'}</td>
+                          <td className="py-2.5 px-2">
+                            <span
+                              className="inline-block px-2 py-0.5 rounded-md text-[11px] font-extrabold text-white tabular-nums"
+                              style={{ background: 'var(--accent)' }}
+                            >
+                              {d.bloodType}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-2 font-semibold">{d.city || '-'}</td>
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => onSelectDonorCard(d.id)}
+                              className="btn-tactile min-h-0 px-2.5 py-1 rounded-lg text-[11px] font-extrabold"
+                            >
+                              Kartu ↗
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>

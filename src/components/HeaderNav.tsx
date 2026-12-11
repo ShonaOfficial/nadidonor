@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AuthUser, TabId, ThemeMode } from '../types/nadidonor';
 
 interface HeaderNavProps {
@@ -20,11 +20,71 @@ const DESKTOP_TABS: { id: TabId; label: string }[] = [
   { id: 'donasi', label: 'Donasi' },
 ];
 
-const THEME_OPTIONS: { id: ThemeMode; label: string; dotClass: string }[] = [
-  { id: 'glass', label: 'Glass', dotClass: 'bg-gradient-to-tr from-rose-500 to-sky-400' },
-  { id: 'neon', label: 'Neon', dotClass: 'bg-[#00f0ff] shadow-[0_0_6px_#00f0ff]' },
-  { id: 'neumorph', label: 'Neumorph', dotClass: 'bg-slate-300 border border-white' },
+const THEME_OPTIONS: {
+  id: ThemeMode;
+  label: string;
+  title: string;
+  desc: string;
+}[] = [
+  {
+    id: 'neumorph',
+    label: 'Neumorph',
+    title: 'Neumorphism',
+    desc: 'Minimalis cerah dengan bayangan lembut',
+  },
+  {
+    id: 'glass',
+    label: 'Glass',
+    title: 'Glassmorphism',
+    desc: 'Latar blur dengan nuansa pastel',
+  },
+  {
+    id: 'neon',
+    label: 'Neon',
+    title: 'Dark Neon',
+    desc: 'Mode gelap dengan aksen neon tajam',
+  },
 ];
+
+const ThemeIcon: React.FC<{ theme: ThemeMode; className?: string }> = ({
+  theme,
+  className = 'w-4 h-4',
+}) => {
+  if (theme === 'neumorph') {
+    return (
+      <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2"
+          d="M12 3L3 7.5l9 4.5 9-4.5L12 3zm-9 9l9 4.5 9-4.5m-18 4.5L12 21l9-4.5"
+        />
+      </svg>
+    );
+  }
+  if (theme === 'neon') {
+    return (
+      <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2"
+          d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+        d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z"
+      />
+    </svg>
+  );
+};
 
 export const HeaderNav: React.FC<HeaderNavProps> = ({
   activeTab,
@@ -35,6 +95,33 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   currentUser,
   onOpenAuthModal,
 }) => {
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setThemeMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [themeMenuOpen]);
+
+  const activeThemeMeta =
+    THEME_OPTIONS.find((opt) => opt.id === appTheme) || THEME_OPTIONS[0];
   const userInitials = currentUser
     ? currentUser.name
         .split(' ')
@@ -47,7 +134,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   return (
     <>
       {/* Adaptive Top Header */}
-      <header className="sticky top-0 z-40 surface-card border-x-0 border-t-0">
+      <header className="sticky top-0 z-40 surface-card border-x-0 border-t-0 print:hidden">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 desk:h-16 flex items-center justify-between gap-2">
           {/* Brand Wordmark */}
           <button
@@ -111,42 +198,114 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             })}
           </nav>
 
-          {/* Right Controls: 3-Mode Theme Switcher + Admin + User Account */}
+          {/* Right Controls: Theme Dropdown + Admin + User Account */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <div
-              className="surface-inset p-1 rounded-xl flex items-center gap-0.5 sm:gap-1"
-              role="group"
-              aria-label="Pilih Tema Tampilan"
-            >
-              {THEME_OPTIONS.map((opt) => {
-                const active = appTheme === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onSetTheme(opt.id)}
-                    title={`Tema ${opt.label}`}
-                    aria-label={`Tema ${opt.label}`}
-                    className="px-2 py-1.5 rounded-lg text-[11px] font-extrabold transition flex items-center gap-1 whitespace-nowrap shrink-0"
-                    style={
-                      active
-                        ? {
-                            background: 'var(--accent)',
-                            color: '#ffffff',
-                            boxShadow: 'var(--shadow-cta)',
-                          }
-                        : {
-                            background: 'transparent',
-                            color: 'var(--text-secondary)',
-                            boxShadow: 'none',
-                          }
-                    }
+            <div ref={themeMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setThemeMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={themeMenuOpen}
+                aria-label={`Gaya Tampilan: ${activeThemeMeta.title}`}
+                title={`Gaya Tampilan: ${activeThemeMeta.title}`}
+                className="btn-tactile min-h-0 h-9 px-2.5 rounded-xl flex items-center gap-1.5 text-xs font-extrabold whitespace-nowrap shrink-0"
+              >
+                <span style={{ color: 'var(--accent)' }}>
+                  <ThemeIcon theme={appTheme} className="w-4 h-4" />
+                </span>
+                <span className="hidden sm:inline">{activeThemeMeta.label}</span>
+                <svg
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${themeMenuOpen ? 'rotate-180' : ''}`}
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+
+              {themeMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Pilih Gaya Tampilan"
+                  className="dropdown-menu fixed sm:absolute right-3 sm:right-0 top-16 sm:top-full sm:mt-2.5 w-[min(18.5rem,calc(100vw-24px))] sm:w-72 rounded-2xl p-2 z-50"
+                >
+                  <p
+                    className="text-[11px] font-bold px-2.5 pt-1 pb-2"
+                    style={{ color: 'var(--text-muted)' }}
                   >
-                    <span className={`w-2 h-2 rounded-full ${opt.dotClass}`} />
-                    <span className="hidden sm:inline">{opt.label}</span>
-                  </button>
-                );
-              })}
+                    Gaya Tampilan
+                  </p>
+                  <div className="space-y-1">
+                    {THEME_OPTIONS.map((opt) => {
+                      const active = appTheme === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          data-active={active ? 'true' : 'false'}
+                          onClick={() => {
+                            onSetTheme(opt.id);
+                            setThemeMenuOpen(false);
+                          }}
+                          className="dropdown-item w-full rounded-xl px-2.5 py-2.5 flex items-center gap-3 text-left"
+                        >
+                          <span
+                            className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition"
+                            style={
+                              active
+                                ? {
+                                    background: 'var(--accent)',
+                                    color: '#ffffff',
+                                    boxShadow: 'var(--shadow-cta)',
+                                  }
+                                : {
+                                    background: 'var(--surface-inset)',
+                                    color: 'var(--text-secondary)',
+                                    border: '1px solid var(--border-control)',
+                                  }
+                            }
+                          >
+                            <ThemeIcon theme={opt.id} className="w-[18px] h-[18px]" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="text-xs sm:text-[13px] font-extrabold block leading-tight">
+                              {opt.title}
+                            </span>
+                            <span
+                              className="text-[11px] block mt-0.5 leading-snug"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {opt.desc}
+                            </span>
+                          </span>
+                          {active && (
+                            <svg
+                              className="w-4 h-4 shrink-0"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                              style={{ color: 'var(--accent)' }}
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth="2.5"
+                                d="M5 13l4 4L19 7"
+                              />
+                            </svg>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Admin Panel Shortcut (RBAC Role === admin) */}
@@ -219,7 +378,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
 
       {/* Mobile Fixed Bottom App Tab Bar (< 960px, Safe-Area Aware, 44px+ Targets) */}
       <nav
-        className="desk:hidden fixed bottom-0 inset-x-0 z-40 surface-card border-x-0 border-b-0 mobile-bottom-nav"
+        className="desk:hidden fixed bottom-0 inset-x-0 z-40 surface-card border-x-0 border-b-0 mobile-bottom-nav print:hidden"
         aria-label="Navigasi Bawah Seluler"
       >
         <div className="grid grid-cols-6 gap-0.5 px-1 pt-1.5">

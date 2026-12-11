@@ -88,6 +88,8 @@ export interface Donor {
   avatarUrl?: string;
   ownerUserId?: string;
   createdByUserId?: string;
+  createdByUserName?: string;
+  phoneOnlyRegistration?: boolean;
   donorAvailable?: boolean;
   donorUnavailableReason?: string;
   donations?: DonationRecord[];
