@@ -1944,6 +1944,31 @@ app.patch('/api/admin/site-settings', requireOriginForMutation, requireAdmin, (r
   res.json({ siteSettings: store.siteSettings });
 });
 
+app.post('/api/admin/clear-demo-requests', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const mode = (req.body as { mode?: string } | undefined)?.mode === 'all' ? 'all' : 'demo_only';
+  const store = loadStore();
+  const beforeCount = store.requests.length;
+  if (mode === 'all') {
+    store.requests = [];
+  } else {
+    const demoIds = new Set(DEFAULT_REQUESTS.map((r) => r.id));
+    store.requests = store.requests.filter((r) => !demoIds.has(r.id));
+  }
+  const removedCount = beforeCount - store.requests.length;
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    mode === 'all' ? 'ADMIN_CLEAR_ALL_REQUESTS' : 'ADMIN_CLEAR_DEMO_REQUESTS',
+    mode === 'all'
+      ? `Mengosongkan seluruh permintaan darah (${removedCount} item)`
+      : `Menghapus permintaan darah demo (${removedCount} item)`
+  );
+  saveStore(store);
+  res.json({ ok: true, removedCount, requests: store.requests });
+});
+
 app.post('/api/admin/reset-demo', requireOriginForMutation, requireAdmin, (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const store = loadStore();

@@ -2789,6 +2789,26 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return jsonResponse({ request: target });
       }
 
+      if (method === 'POST' && pathname === '/api/admin/clear-demo-requests') {
+        const body = (await request.json().catch(() => ({}))) as { mode?: string };
+        const mode = body.mode === 'all' ? 'all' : 'demo_only';
+        const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+        const demoIds = new Set(DEFAULT_REQUESTS.map((r) => r.id));
+        const nextRequests = mode === 'all' ? [] : requests.filter((r) => !demoIds.has(r.id));
+        const removedCount = requests.length - nextRequests.length;
+        await saveCollection(env, 'requests', nextRequests);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          mode === 'all' ? 'ADMIN_CLEAR_ALL_REQUESTS' : 'ADMIN_CLEAR_DEMO_REQUESTS',
+          mode === 'all'
+            ? `Mengosongkan seluruh permintaan darah (${removedCount} item)`
+            : `Menghapus permintaan darah demo (${removedCount} item)`
+        );
+        return jsonResponse({ ok: true, removedCount, requests: nextRequests });
+      }
+
       if (method === 'POST' && pathname === '/api/admin/reset-demo') {
         await saveCollection(env, 'donors', DEFAULT_DONORS);
         await saveCollection(env, 'requests', DEFAULT_REQUESTS);

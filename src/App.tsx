@@ -315,6 +315,41 @@ export default function App() {
     }
   };
 
+  const handleClearDemoRequests = async () => {
+    if (currentUser?.role !== 'admin') {
+      showToast('Akses Admin Diperlukan', 'Hanya Administrator yang dapat menghapus permintaan demo.', true);
+      return;
+    }
+    try {
+      const resp = await fetch('/api/admin/clear-demo-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ mode: 'demo_only' }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        removedCount?: number;
+        requests?: BloodRequest[];
+        error?: string;
+      };
+      if (!resp.ok) {
+        showToast('Gagal Menghapus', data.error || 'Permintaan demo tidak dapat dihapus.', true);
+        return;
+      }
+      if (Array.isArray(data.requests)) {
+        setRequests(data.requests);
+      } else {
+        await refreshPlatformData();
+      }
+      showToast(
+        'Permintaan Demo Dihapus',
+        `${data.removedCount ?? 0} permintaan contoh telah dihapus dari Bursa Darah.`
+      );
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal menghubungi server.', true);
+    }
+  };
+
   const applyDonorPledgeToRequest = async (
     reqId: string,
     donorName: string,
@@ -662,6 +697,8 @@ export default function App() {
             onOpenHelpModal={(id) => setHelpRequestId(id)}
             onOpenMatchModal={(id) => setMatchRequestId(id)}
             onDeleteRequest={handleDeleteRequest}
+            onClearDemoRequests={handleClearDemoRequests}
+            isAdmin={currentUser?.role === 'admin'}
             onCopyText={copyText}
           />
         )}

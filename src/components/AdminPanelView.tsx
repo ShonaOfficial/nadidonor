@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DEFAULT_SITE_SETTINGS } from '../constants/nadidonor';
+import { DEFAULT_REQUESTS, DEFAULT_SITE_SETTINGS } from '../constants/nadidonor';
 import type {
   AuditLogEntry,
   AuthConfig,
@@ -51,6 +51,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
   const [confirmResetDemo, setConfirmResetDemo] = useState(false);
+  const [confirmClearDemoRequests, setConfirmClearDemoRequests] = useState(false);
+  const [confirmClearAllRequests, setConfirmClearAllRequests] = useState(false);
+  const [clearingRequests, setClearingRequests] = useState(false);
+
+  const demoRequestIds = useMemo(() => new Set(DEFAULT_REQUESTS.map((r) => r.id)), []);
+  const demoRequestsCount = useMemo(
+    () => requests.filter((r) => demoRequestIds.has(r.id)).length,
+    [requests, demoRequestIds]
+  );
 
   // SEO, Search Engine Verification & AdSense Editor State
   const [siteForm, setSiteForm] = useState<SiteSettings>(siteSettings);
@@ -259,6 +268,40 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       void loadOverview();
     } catch {
       onShowToast('Kesalahan Jaringan', 'Gagal menghapus permintaan.', true);
+    }
+  };
+
+  const handleClearRequests = async (mode: 'demo_only' | 'all') => {
+    setClearingRequests(true);
+    try {
+      const resp = await fetch('/api/admin/clear-demo-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ mode }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        removedCount?: number;
+        error?: string;
+      };
+      if (!resp.ok) {
+        onShowToast('Gagal Menghapus', data.error || 'Tidak dapat menghapus permintaan darah.', true);
+        return;
+      }
+      setConfirmClearDemoRequests(false);
+      setConfirmClearAllRequests(false);
+      await onRefreshPlatformData();
+      onShowToast(
+        mode === 'all' ? 'Semua Permintaan Dihapus' : 'Permintaan Demo Dihapus',
+        mode === 'all'
+          ? `${data.removedCount ?? 0} permintaan darah telah dibersihkan dari Bursa.`
+          : `${data.removedCount ?? 0} permintaan demo telah dihapus. Permintaan asli pengguna tetap aman.`
+      );
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menghapus permintaan darah.', true);
+    } finally {
+      setClearingRequests(false);
     }
   };
 
@@ -583,62 +626,149 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </section>
 
           <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-3">
-            <h2 className="fluid-h2 font-extrabold">Moderasi Permintaan Darah ({requests.length})</h2>
-            {requests.map((r) => (
-              <div
-                key={r.id}
-                className="surface-inset rounded-2xl p-4 flex flex-col desk:flex-row desk:items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="pill-crit px-2 py-0.5 rounded-full text-[10px] font-extrabold">
-                      {r.bloodType} · {r.component}
-                    </span>
-                    <span className="text-sm font-extrabold">{r.patientName}</span>
-                    <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      {r.id} · Terpenuhi {r.bagsFulfilled}/{r.bagsNeeded}
-                    </span>
-                  </div>
-                  <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--text-secondary)' }}>
-                    {r.hospital} · Kontak: {r.contactName} ({r.contactPhone})
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <select
-                    value={r.urgency}
-                    onChange={(e) =>
-                      void handleModerateRequest(r.id, { urgency: e.target.value as UrgencyLevel })
-                    }
-                    className="field-control min-h-0 rounded-xl px-2.5 py-1.5 text-xs font-bold"
-                  >
-                    <option value="cito">CITO</option>
-                    <option value="mendesak">Mendesak</option>
-                    <option value="terjadwal">Terjadwal</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleModerateRequest(r.id, {
-                        bagsFulfilled: Math.min(r.bagsNeeded, r.bagsFulfilled + 1),
-                      })
-                    }
-                    className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-extrabold"
-                  >
-                    +1 Terpenuhi
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteRequest(r.id)}
-                    className="pill-crit px-3 py-1.5 rounded-xl text-xs font-extrabold"
-                  >
-                    Hapus
-                  </button>
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div>
+                <h2 className="fluid-h2 font-extrabold">Moderasi Permintaan Darah ({requests.length})</h2>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Hapus permintaan contoh/demo sekali klik tanpa mengganggu permintaan asli pengguna.
+                </p>
               </div>
-            ))}
+              <div className="flex flex-wrap items-center gap-2">
+                {demoRequestsCount > 0 &&
+                  (confirmClearDemoRequests ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={clearingRequests}
+                        onClick={() => void handleClearRequests('demo_only')}
+                        className="btn-cta min-h-0 px-3.5 py-1.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                      >
+                        {clearingRequests ? 'Menghapus...' : `Ya, Hapus ${demoRequestsCount} Demo`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearDemoRequests(false)}
+                        className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-bold"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmClearAllRequests(false);
+                        setConfirmClearDemoRequests(true);
+                      }}
+                      className="pill-crit px-3.5 py-1.5 rounded-xl text-xs font-extrabold"
+                    >
+                      Hapus Permintaan Demo ({demoRequestsCount})
+                    </button>
+                  ))}
+
+                {requests.length > 0 &&
+                  (confirmClearAllRequests ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={clearingRequests}
+                        onClick={() => void handleClearRequests('all')}
+                        className="btn-cta min-h-0 px-3.5 py-1.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                      >
+                        {clearingRequests ? 'Menghapus...' : 'Ya, Kosongkan Semua'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearAllRequests(false)}
+                        className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-bold"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmClearDemoRequests(false);
+                        setConfirmClearAllRequests(true);
+                      }}
+                      className="btn-tactile min-h-0 px-3.5 py-1.5 rounded-xl text-xs font-extrabold"
+                    >
+                      Kosongkan Semua
+                    </button>
+                  ))}
+              </div>
+            </div>
+
+            {requests.length === 0 ? (
+              <div className="surface-inset rounded-2xl p-6 text-center space-y-1.5">
+                <p className="text-sm font-extrabold">Belum ada permintaan darah aktif.</p>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Semua permintaan demo sudah dibersihkan. Permintaan baru dari pengguna akan muncul di sini.
+                </p>
+              </div>
+            ) : (
+              requests.map((r) => (
+                <div
+                  key={r.id}
+                  className="surface-inset rounded-2xl p-4 flex flex-col desk:flex-row desk:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="pill-crit px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                        {r.bloodType} · {r.component}
+                      </span>
+                      {demoRequestIds.has(r.id) && (
+                        <span className="pill-warn px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                          Demo
+                        </span>
+                      )}
+                      <span className="text-sm font-extrabold">{r.patientName}</span>
+                      <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {r.id} · Terpenuhi {r.bagsFulfilled}/{r.bagsNeeded}
+                      </span>
+                    </div>
+                    <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {r.hospital} · Kontak: {r.contactName} ({r.contactPhone})
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <select
+                      value={r.urgency}
+                      onChange={(e) =>
+                        void handleModerateRequest(r.id, { urgency: e.target.value as UrgencyLevel })
+                      }
+                      className="field-control min-h-0 rounded-xl px-2.5 py-1.5 text-xs font-bold"
+                    >
+                      <option value="cito">CITO</option>
+                      <option value="mendesak">Mendesak</option>
+                      <option value="terjadwal">Terjadwal</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleModerateRequest(r.id, {
+                          bagsFulfilled: Math.min(r.bagsNeeded, r.bagsFulfilled + 1),
+                        })
+                      }
+                      className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                    >
+                      +1 Terpenuhi
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteRequest(r.id)}
+                      className="pill-crit px-3 py-1.5 rounded-xl text-xs font-extrabold"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </section>
         </div>
       )}

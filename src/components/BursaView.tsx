@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { COMPONENT_NAMES } from '../constants/nadidonor';
+import { COMPONENT_NAMES, DEFAULT_REQUESTS } from '../constants/nadidonor';
 import type {
   BloodComponent,
   BloodRequest,
@@ -25,6 +25,8 @@ interface BursaViewProps {
   onOpenHelpModal: (reqId: string) => void;
   onOpenMatchModal: (reqId: string) => void;
   onDeleteRequest: (reqId: string) => void;
+  onClearDemoRequests?: () => Promise<void>;
+  isAdmin?: boolean;
   onCopyText: (text: string, title: string) => void;
 }
 
@@ -44,6 +46,8 @@ export const BursaView: React.FC<BursaViewProps> = ({
   onOpenHelpModal,
   onOpenMatchModal,
   onDeleteRequest,
+  onClearDemoRequests,
+  isAdmin = false,
   onCopyText,
 }) => {
   const [search, setSearch] = useState('');
@@ -52,6 +56,14 @@ export const BursaView: React.FC<BursaViewProps> = ({
   const [hideFulfilled, setHideFulfilled] = useState(false);
   const [editingStock, setEditingStock] = useState(false);
   const [expandedPledgeIds, setExpandedPledgeIds] = useState<Record<string, boolean>>({});
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
+  const [clearingDemo, setClearingDemo] = useState(false);
+
+  const demoRequestIds = useMemo(() => new Set(DEFAULT_REQUESTS.map((r) => r.id)), []);
+  const demoRequestsCount = useMemo(
+    () => requests.filter((r) => demoRequestIds.has(r.id)).length,
+    [requests, demoRequestIds]
+  );
 
   // Compute open bag demand per blood type from active requests
   const openDemandByBlood = useMemo(() => {
@@ -151,6 +163,43 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isAdmin && demoRequestsCount > 0 && onClearDemoRequests && (
+              confirmClearDemo ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={clearingDemo}
+                    onClick={async () => {
+                      setClearingDemo(true);
+                      try {
+                        await onClearDemoRequests();
+                        setConfirmClearDemo(false);
+                      } finally {
+                        setClearingDemo(false);
+                      }
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl text-xs font-extrabold btn-cta whitespace-nowrap disabled:opacity-60"
+                  >
+                    {clearingDemo ? 'Menghapus...' : `Ya, Hapus ${demoRequestsCount} Demo`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearDemo(false)}
+                    className="px-3 py-2.5 rounded-xl text-xs font-bold btn-tactile whitespace-nowrap"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearDemo(true)}
+                  className="px-3.5 py-2.5 rounded-xl text-xs font-extrabold pill-crit whitespace-nowrap"
+                >
+                  Hapus Permintaan Demo ({demoRequestsCount})
+                </button>
+              )
+            )}
             <button
               type="button"
               onClick={() => setEditingStock((v) => !v)}
@@ -375,24 +424,38 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
       {filteredRequests.length === 0 ? (
         <div className="surface-card rounded-3xl p-8 text-center space-y-3">
           <p className="text-sm sm:text-base font-extrabold">
-            Tidak ada permintaan darah yang sesuai filter saat ini.
+            {requests.length === 0
+              ? 'Belum ada permintaan darah aktif saat ini.'
+              : 'Tidak ada permintaan darah yang sesuai filter saat ini.'}
           </p>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Coba ubah filter golongan darah, komponen, atau urgensi di atas.
+            {requests.length === 0
+              ? 'Klik tombol di bawah untuk mempublikasikan kebutuhan darah darurat pertama.'
+              : 'Coba ubah filter golongan darah, komponen, atau urgensi di atas.'}
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setComponentFilter('ALL');
-              setHideFulfilled(false);
-              onSetFilterBloodType('ALL');
-              onSetFilterUrgency('ALL');
-            }}
-            className="px-4 py-2 rounded-xl text-xs font-extrabold btn-tactile"
-          >
-            Reset Semua Filter
-          </button>
+          {requests.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => onSwitchTab('request')}
+              className="px-4 py-2 rounded-xl text-xs font-extrabold btn-cta"
+            >
+              + Buat Request Darah
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setComponentFilter('ALL');
+                setHideFulfilled(false);
+                onSetFilterBloodType('ALL');
+                onSetFilterUrgency('ALL');
+              }}
+              className="px-4 py-2 rounded-xl text-xs font-extrabold btn-tactile"
+            >
+              Reset Semua Filter
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 desk:grid-cols-2 gap-4 sm:gap-5">
@@ -465,16 +528,18 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteRequest(req.id)}
-                      className="text-xs font-bold px-2 py-1 rounded-lg opacity-50 hover:opacity-100 transition shrink-0"
-                      style={{ color: 'var(--text-muted)' }}
-                      title="Hapus permintaan ini"
-                      aria-label={`Hapus permintaan ${req.patientName}`}
-                    >
-                      ✕
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteRequest(req.id)}
+                        className="text-xs font-bold px-2 py-1 rounded-lg opacity-65 hover:opacity-100 transition shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                        title="Hapus permintaan ini"
+                        aria-label={`Hapus permintaan ${req.patientName}`}
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
 
                   {/* Clinical Details */}
