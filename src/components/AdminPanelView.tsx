@@ -78,6 +78,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   // SEO, Search Engine Verification & AdSense Editor State
   const [siteForm, setSiteForm] = useState<SiteSettings>(siteSettings);
   const [savingSeo, setSavingSeo] = useState(false);
+  const [togglingStockMonitor, setTogglingStockMonitor] = useState(false);
 
   // Donation & Comment Settings + Moderation State
   const [donationForm, setDonationForm] = useState<DonationSettings>(donationSettings);
@@ -411,6 +412,36 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       onShowToast('Kesalahan Jaringan', 'Gagal menyimpan pengaturan situs.', true);
     } finally {
       setSavingSeo(false);
+    }
+  };
+
+  const handleToggleStockMonitor = async (nextShow: boolean) => {
+    setTogglingStockMonitor(true);
+    try {
+      const resp = await fetch('/api/admin/site-settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ showStockMonitor: nextShow }),
+      });
+      const data = (await resp.json()) as { siteSettings?: SiteSettings; error?: string };
+      if (!resp.ok || !data.siteSettings) {
+        onShowToast('Gagal Mengubah Tampilan', data.error || 'Tidak dapat memperbarui pengaturan monitor stok.', true);
+        return;
+      }
+      setSiteForm(data.siteSettings);
+      onSiteSettingsUpdated(data.siteSettings);
+      onShowToast(
+        nextShow ? 'Monitor Stok Ditampilkan' : 'Monitor Stok Disembunyikan',
+        nextShow
+          ? 'Panel Monitor Stok Darah UTD kembali ditampilkan di halaman Bursa Darah.'
+          : 'Monitor Stok disembunyikan dan diganti dengan Ringkasan Kesiapan Pendonor & Kebutuhan Aktif.'
+      );
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal memperbarui pengaturan monitor stok.', true);
+    } finally {
+      setTogglingStockMonitor(false);
     }
   };
 
@@ -804,6 +835,37 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   Reset Data Bursa &amp; UTD
                 </button>
               )}
+            </div>
+
+            <div className="surface-inset rounded-2xl p-3.5 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-extrabold">Tampilkan Monitor Stok di Halaman Bursa</p>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      siteSettings.showStockMonitor !== false ? 'pill-ok' : 'pill-warn'
+                    }`}
+                  >
+                    {siteSettings.showStockMonitor !== false ? 'Tampil' : 'Disembunyikan'}
+                  </span>
+                </div>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  Jika disembunyikan, panel stok kantong UTD di Bursa Darah otomatis diganti menjadi{' '}
+                  <strong>Ringkasan Kesiapan Pendonor &amp; Kebutuhan Aktif</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={togglingStockMonitor}
+                onClick={() => void handleToggleStockMonitor(siteSettings.showStockMonitor === false)}
+                className="btn-tactile min-h-0 px-4 py-2 rounded-xl text-xs font-extrabold shrink-0 disabled:opacity-60"
+              >
+                {togglingStockMonitor
+                  ? 'Menyimpan...'
+                  : siteSettings.showStockMonitor !== false
+                    ? 'Sembunyikan Monitor Stok'
+                    : 'Tampilkan Monitor Stok'}
+              </button>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

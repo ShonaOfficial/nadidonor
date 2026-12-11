@@ -44,6 +44,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   googleAnalyticsId: '',
   adsensePublisherId: '',
   adsenseEnabled: false,
+  showStockMonitor: true,
 };
 
 export const STORAGE_KEYS = {

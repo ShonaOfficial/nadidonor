@@ -54,13 +54,51 @@ const DEFAULT_AUTH_CONFIG: AuthConfig = {
   adminPasscodeEnvConfigured: false,
 };
 
+const TAB_PATHS: Record<TabId, string> = {
+  bursa: '/',
+  daftar: '/daftar',
+  request: '/request',
+  kartu: '/kartu',
+  utd: '/utd',
+  donasi: '/donasi',
+  akun: '/akun',
+  admin: '/admin',
+};
+
+function getTabFromPath(pathname: string): TabId {
+  const seg = pathname.replace(/^\/+|\/+$/g, '').toLowerCase().split('/')[0] || '';
+  switch (seg) {
+    case 'daftar':
+      return 'daftar';
+    case 'request':
+      return 'request';
+    case 'kartu':
+      return 'kartu';
+    case 'utd':
+      return 'utd';
+    case 'donasi':
+      return 'donasi';
+    case 'akun':
+      return 'akun';
+    case 'admin':
+      return 'admin';
+    case 'bursa':
+    case '':
+    default:
+      return 'bursa';
+  }
+}
+
 export default function App() {
   const [appTheme, setAppTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.THEME) as ThemeMode | null;
     return saved === 'glass' || saved === 'neon' || saved === 'neumorph' ? saved : 'glass';
   });
 
-  const [activeTab, setActiveTab] = useState<TabId>('bursa');
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    if (typeof window === 'undefined') return 'bursa';
+    return getTabFromPath(window.location.pathname);
+  });
   const [donors, setDonors] = useState<Donor[]>(DEFAULT_DONORS);
   const [requests, setRequests] = useState<BloodRequest[]>([]);
   const [bookings, setBookings] = useState<BookingTicket[]>([]);
@@ -162,6 +200,15 @@ export default function App() {
     }
   }, []);
 
+  // Sync browser Back/Forward buttons with activeTab
+  useEffect(() => {
+    const handlePopState = () => {
+      setActiveTab(getTabFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   // Initial server bootstrap
   useEffect(() => {
     void refreshAuthConfig();
@@ -239,6 +286,12 @@ export default function App() {
 
   const switchTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      const targetPath = TAB_PATHS[tab] || '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ tab }, '', targetPath);
+      }
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -794,6 +847,7 @@ export default function App() {
         {activeTab === 'bursa' && (
           <BursaView
             stockData={stockData}
+            showStockMonitor={siteSettings.showStockMonitor !== false}
             onUpdateStock={handleUpdateStock}
             requests={requests}
             donors={donors}

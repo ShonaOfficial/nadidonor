@@ -180,6 +180,7 @@ export interface SiteSettings {
   googleAnalyticsId: string;
   adsensePublisherId: string;
   adsenseEnabled: boolean;
+  showStockMonitor?: boolean;
   updatedAt?: string;
 }
 

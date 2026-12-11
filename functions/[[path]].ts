@@ -724,6 +724,9 @@ function validateAndMergeSiteSettings(
   if (next.adsenseEnabled && !next.adsensePublisherId) {
     return { error: 'Masukkan Publisher ID AdSense (ca-pub-...) sebelum mengaktifkan Google AdSense.' };
   }
+  if (input.showStockMonitor !== undefined) {
+    next.showStockMonitor = Boolean(input.showStockMonitor);
+  }
 
   return { settings: next };
 }

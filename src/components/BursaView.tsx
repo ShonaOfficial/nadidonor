@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { COMPONENT_NAMES, DEFAULT_REQUESTS } from '../constants/nadidonor';
+import { BLOOD_TYPES, COMPONENT_NAMES, DEFAULT_REQUESTS } from '../constants/nadidonor';
 import type {
   BloodComponent,
   BloodRequest,
@@ -9,10 +9,11 @@ import type {
   TabId,
   UrgencyLevel,
 } from '../types/nadidonor';
-import { findCompatibleDonors } from '../utils/medical';
+import { calculateEligibility, findCompatibleDonors } from '../utils/medical';
 
 interface BursaViewProps {
   stockData: BloodStockItem[];
+  showStockMonitor?: boolean;
   onUpdateStock: (bloodType: BloodType, delta: number) => void;
   requests: BloodRequest[];
   donors: Donor[];
@@ -34,6 +35,7 @@ type SortOption = 'urgency' | 'newest' | 'remaining';
 
 export const BursaView: React.FC<BursaViewProps> = ({
   stockData,
+  showStockMonitor = true,
   onUpdateStock,
   requests,
   donors,
@@ -115,8 +117,31 @@ export const BursaView: React.FC<BursaViewProps> = ({
     [requests]
   );
 
+  const openRequestsCount = useMemo(
+    () => requests.filter((r) => r.bagsFulfilled < r.bagsNeeded).length,
+    [requests]
+  );
+
+  const citoRequestsCount = useMemo(
+    () => requests.filter((r) => r.bagsFulfilled < r.bagsNeeded && r.urgency === 'cito').length,
+    [requests]
+  );
+
+  const donorReadinessByBlood = useMemo(() => {
+    const ready: Partial<Record<BloodType, number>> = {};
+    const total: Partial<Record<BloodType, number>> = {};
+    donors.forEach((d) => {
+      total[d.bloodType] = (total[d.bloodType] || 0) + 1;
+      if (calculateEligibility(d.lastDonorDate, d.donorAvailable).eligible) {
+        ready[d.bloodType] = (ready[d.bloodType] || 0) + 1;
+      }
+    });
+    return { ready, total };
+  }, [donors]);
+
   const eligibleDonorCount = useMemo(
-    () => donors.filter((d) => findCompatibleDonors(d.bloodType, [d])[0]?.eligibility.eligible).length,
+    () =>
+      donors.filter((d) => calculateEligibility(d.lastDonorDate, d.donorAvailable).eligible).length,
     [donors]
   );
 
@@ -148,11 +173,15 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
 
   return (
     <section className="space-y-4 sm:space-y-5">
-      {/* Command & Interactive Blood Stock Strip */}
+      {/* Command & Interactive Stock OR Donor Readiness Strip */}
       <div className="surface-card rounded-3xl p-4 sm:p-5">
         <div className="flex flex-col desk:flex-row desk:items-center justify-between gap-3 mb-3.5">
           <div>
-            <h1 className="fluid-h1 font-extrabold">Monitor Stok &amp; Bursa Kebutuhan Darah</h1>
+            <h1 className="fluid-h1 font-extrabold">
+              {showStockMonitor
+                ? 'Monitor Stok & Bursa Kebutuhan Darah'
+                : 'Bursa Kebutuhan Darah & Kesiapan Pendonor'}
+            </h1>
             <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>
               Klik kartu golongan darah untuk memfilter permintaan pasien secara instan ·{' '}
               <span className="font-bold tabular-nums" style={{ color: 'var(--accent)' }}>
@@ -200,13 +229,23 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
                 </button>
               )
             )}
-            <button
-              type="button"
-              onClick={() => setEditingStock((v) => !v)}
-              className="px-3.5 py-2.5 rounded-xl text-xs font-extrabold btn-tactile whitespace-nowrap"
-            >
-              {editingStock ? 'Selesai Atur Stok' : 'Sesuaikan Stok'}
-            </button>
+            {showStockMonitor ? (
+              <button
+                type="button"
+                onClick={() => setEditingStock((v) => !v)}
+                className="px-3.5 py-2.5 rounded-xl text-xs font-extrabold btn-tactile whitespace-nowrap"
+              >
+                {editingStock ? 'Selesai Atur Stok' : 'Sesuaikan Stok'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSwitchTab('donasi')}
+                className="px-3.5 py-2.5 rounded-xl text-xs font-extrabold btn-tactile whitespace-nowrap"
+              >
+                Dukung Donasi
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onSwitchTab('request')}
@@ -224,91 +263,195 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
           </div>
         </div>
 
-        {/* Interactive Blood Type Stock Strip */}
-        <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 sm:gap-2.5">
-          {stockData.map((item) => {
-            const isCrit = item.bags < Math.ceil(item.target * 0.45);
-            const pct = Math.min(100, Math.round((item.bags / item.target) * 100));
-            const isSelected = filterBloodType === item.type;
-            const demand = openDemandByBlood[item.type] || 0;
+        {showStockMonitor ? (
+          /* Interactive Blood Type Stock Strip */
+          <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 sm:gap-2.5">
+            {stockData.map((item) => {
+              const isCrit = item.bags < Math.ceil(item.target * 0.45);
+              const pct = Math.min(100, Math.round((item.bags / item.target) * 100));
+              const isSelected = filterBloodType === item.type;
+              const demand = openDemandByBlood[item.type] || 0;
 
-            return (
-              <div
-                key={item.type}
-                className={`rounded-2xl p-2.5 sm:p-3 transition flex flex-col justify-between ${
-                  isSelected ? 'btn-cta' : 'surface-inset'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSetFilterBloodType(isSelected ? 'ALL' : item.type)}
-                  className="text-left w-full focus:outline-none"
-                  title={`Filter permintaan golongan ${item.type}`}
+              return (
+                <div
+                  key={item.type}
+                  className={`rounded-2xl p-2.5 sm:p-3 transition flex flex-col justify-between ${
+                    isSelected ? 'btn-cta' : 'surface-inset'
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className="text-sm sm:text-base font-extrabold tabular-nums"
-                      style={!isSelected && isCrit ? { color: 'var(--accent)' } : undefined}
-                    >
-                      {item.type}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
-                        isSelected ? 'bg-white/20 text-white' : isCrit ? 'pill-crit' : 'pill-ok'
-                      }`}
-                    >
-                      {isCrit ? 'KRITIS' : 'AMAN'}
-                    </span>
-                  </div>
-                  <div className="mt-2">
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-base sm:text-lg font-extrabold tabular-nums">{item.bags}</span>
-                      <span className="text-[9px] opacity-75">
-                        {demand > 0 ? `butuh ${demand}` : 'ktg'}
+                  <button
+                    type="button"
+                    onClick={() => onSetFilterBloodType(isSelected ? 'ALL' : item.type)}
+                    className="text-left w-full focus:outline-none"
+                    title={`Filter permintaan golongan ${item.type}`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className="text-sm sm:text-base font-extrabold tabular-nums"
+                        style={!isSelected && isCrit ? { color: 'var(--accent)' } : undefined}
+                      >
+                        {item.type}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
+                          isSelected ? 'bg-white/20 text-white' : isCrit ? 'pill-crit' : 'pill-ok'
+                        }`}
+                      >
+                        {isCrit ? 'KRITIS' : 'AMAN'}
                       </span>
                     </div>
-                    <div
-                      className="w-full h-1.5 rounded-full mt-1 overflow-hidden"
-                      style={{
-                        background: isSelected ? 'rgba(255,255,255,0.28)' : 'rgba(148,163,184,0.25)',
-                      }}
-                    >
+                    <div className="mt-2">
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-base sm:text-lg font-extrabold tabular-nums">{item.bags}</span>
+                        <span className="text-[9px] opacity-75">
+                          {demand > 0 ? `butuh ${demand}` : 'ktg'}
+                        </span>
+                      </div>
                       <div
-                        className="h-full rounded-full transition-all"
+                        className="w-full h-1.5 rounded-full mt-1 overflow-hidden"
                         style={{
-                          width: `${pct}%`,
-                          background: isSelected ? '#ffffff' : isCrit ? 'var(--accent)' : '#10b981',
+                          background: isSelected ? 'rgba(255,255,255,0.28)' : 'rgba(148,163,184,0.25)',
                         }}
-                      />
+                      >
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${pct}%`,
+                            background: isSelected ? '#ffffff' : isCrit ? 'var(--accent)' : '#10b981',
+                          }}
+                        />
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
 
-                {editingStock && (
-                  <div className="flex items-center justify-between gap-1 mt-2 pt-1.5 border-t border-slate-400/20">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateStock(item.type, -1)}
-                      className="w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center bg-black/10 hover:bg-black/20"
-                      aria-label={`Kurangi stok ${item.type}`}
-                    >
-                      -
-                    </button>
-                    <span className="text-[10px] font-bold tabular-nums opacity-80">/{item.target}</span>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateStock(item.type, 1)}
-                      className="w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center bg-black/10 hover:bg-black/20"
-                      aria-label={`Tambah stok ${item.type}`}
-                    >
-                      +
-                    </button>
-                  </div>
-                )}
+                  {editingStock && (
+                    <div className="flex items-center justify-between gap-1 mt-2 pt-1.5 border-t border-slate-400/20">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateStock(item.type, -1)}
+                        className="w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center bg-black/10 hover:bg-black/20"
+                        aria-label={`Kurangi stok ${item.type}`}
+                      >
+                        -
+                      </button>
+                      <span className="text-[10px] font-bold tabular-nums opacity-80">/{item.target}</span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateStock(item.type, 1)}
+                        className="w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center bg-black/10 hover:bg-black/20"
+                        aria-label={`Tambah stok ${item.type}`}
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          /* Replacement Panel when Stock Monitor is Hidden: Live Community Readiness & Demand */
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider block" style={{ color: 'var(--text-muted)' }}>
+                    Permintaan Terbuka
+                  </span>
+                  <span className="text-lg font-extrabold tabular-nums">
+                    {openRequestsCount} Kasus
+                  </span>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold tabular-nums ${citoRequestsCount > 0 ? 'pill-crit' : 'pill-ok'}`}>
+                  {citoRequestsCount > 0 ? `${citoRequestsCount} CITO` : 'Terkendali'}
+                </span>
               </div>
-            );
-          })}
-        </div>
+
+              <div className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider block" style={{ color: 'var(--text-muted)' }}>
+                    Total Kebutuhan Pasien
+                  </span>
+                  <span className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--accent)' }}>
+                    {totalOpenBags} Kantong
+                  </span>
+                </div>
+                <span className="surface-card px-2.5 py-1 rounded-full text-[10px] font-bold">
+                  Aktif
+                </span>
+              </div>
+
+              <div className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider block" style={{ color: 'var(--text-muted)' }}>
+                    Pendonor Komunitas Siap
+                  </span>
+                  <span className="text-lg font-extrabold tabular-nums">
+                    {eligibleDonorCount} / {donors.length} Orang
+                  </span>
+                </div>
+                <span className="pill-ok px-2.5 py-1 rounded-full text-[10px] font-extrabold">
+                  Siap Bantu
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 sm:gap-2.5">
+              {BLOOD_TYPES.map((bt) => {
+                const isSelected = filterBloodType === bt;
+                const readyCount = donorReadinessByBlood.ready[bt] || 0;
+                const totalCount = donorReadinessByBlood.total[bt] || 0;
+                const demand = openDemandByBlood[bt] || 0;
+                const needsAttention = demand > 0 && readyCount === 0;
+
+                return (
+                  <button
+                    key={bt}
+                    type="button"
+                    onClick={() => onSetFilterBloodType(isSelected ? 'ALL' : bt)}
+                    className={`rounded-2xl p-2.5 sm:p-3 text-left transition flex flex-col justify-between focus:outline-none ${
+                      isSelected ? 'btn-cta' : 'surface-inset'
+                    }`}
+                    title={`Filter permintaan golongan ${bt}`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className="text-sm sm:text-base font-extrabold tabular-nums"
+                        style={!isSelected && needsAttention ? { color: 'var(--accent)' } : undefined}
+                      >
+                        {bt}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
+                          isSelected
+                            ? 'bg-white/20 text-white'
+                            : needsAttention
+                              ? 'pill-crit'
+                              : demand > 0
+                                ? 'pill-warn'
+                                : readyCount > 0
+                                  ? 'pill-ok'
+                                  : 'surface-card'
+                        }`}
+                      >
+                        {demand > 0 ? `BUTUH ${demand}` : readyCount > 0 ? 'SIAP' : 'PANTAU'}
+                      </span>
+                    </div>
+                    <div className="mt-2">
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-base sm:text-lg font-extrabold tabular-nums">{readyCount}</span>
+                        <span className="text-[9px] opacity-75">siap/{totalCount}</span>
+                      </div>
+                      <p className="text-[9px] font-bold opacity-80 truncate mt-0.5">
+                        {demand > 0 ? `${demand} ktg diminta` : 'Pendonor aktif'}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Filter & Search Controls */}
