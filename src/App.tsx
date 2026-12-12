@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AcaraView } from './components/AcaraView';
 import { AdminPanelView, type AdminSubTab } from './components/AdminPanelView';
+import { AdSenseSlot } from './components/AdSenseSlot';
 import { AuthModal } from './components/AuthModal';
 import { BursaView } from './components/BursaView';
 import { CertificateModal } from './components/CertificateModal';
@@ -288,7 +289,9 @@ export default function App() {
     void fetch('/api/site-settings', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { siteSettings?: SiteSettings } | null) => {
-        if (d?.siteSettings) setSiteSettings(d.siteSettings);
+        if (d?.siteSettings) {
+          setSiteSettings({ ...DEFAULT_SITE_SETTINGS, ...d.siteSettings });
+        }
       })
       .catch(() => {});
     void fetch('/api/donations', { credentials: 'include' })
@@ -1120,59 +1123,96 @@ export default function App() {
           <PageSkeleton tab={activeTab} />
         ) : (
           <>
-        {activeTab === 'bursa' && (
-          <BursaView
-            stockData={stockData}
-            showStockMonitor={siteSettings.showStockMonitor !== false}
-            onUpdateStock={handleUpdateStock}
-            requests={requests}
-            donors={donors}
-            filterBloodType={filterBloodType}
-            onSetFilterBloodType={setFilterBloodType}
-            filterUrgency={filterUrgency}
-            onSetFilterUrgency={setFilterUrgency}
-            highlightedRequestId={highlightedRequestId}
-            onSwitchTab={switchTab}
-            onOpenHelpModal={(id) => setHelpRequestId(id)}
-            onOpenMatchModal={(id) => setMatchRequestId(id)}
-            onOpenPosterModal={(req) => setPosterRequest(req)}
-            onDeleteRequest={handleDeleteRequest}
-            onClearDemoRequests={handleClearDemoRequests}
+        {activeTab !== 'admin' && activeTab !== 'obrolan' && (
+          <AdSenseSlot
+            placement="topBanner"
+            settings={siteSettings}
+            className="mb-4 sm:mb-5"
             isAdmin={currentUser?.role === 'admin'}
-            onCopyText={copyText}
-            currentUser={currentUser}
-            chatSettings={chatSettings}
-            siteSettings={siteSettings}
-            onStartDirectChat={(p) => void handleStartDirectChat(p)}
+            onManageAds={() => {
+              setAdminInitialSubTab('seo');
+              switchTab('admin');
+            }}
           />
         )}
 
+        {activeTab === 'bursa' && (
+          <>
+            <BursaView
+              stockData={stockData}
+              showStockMonitor={siteSettings.showStockMonitor !== false}
+              onUpdateStock={handleUpdateStock}
+              requests={requests}
+              donors={donors}
+              filterBloodType={filterBloodType}
+              onSetFilterBloodType={setFilterBloodType}
+              filterUrgency={filterUrgency}
+              onSetFilterUrgency={setFilterUrgency}
+              highlightedRequestId={highlightedRequestId}
+              onSwitchTab={switchTab}
+              onOpenHelpModal={(id) => setHelpRequestId(id)}
+              onOpenMatchModal={(id) => setMatchRequestId(id)}
+              onOpenPosterModal={(req) => setPosterRequest(req)}
+              onDeleteRequest={handleDeleteRequest}
+              onClearDemoRequests={handleClearDemoRequests}
+              isAdmin={currentUser?.role === 'admin'}
+              onCopyText={copyText}
+              currentUser={currentUser}
+              chatSettings={chatSettings}
+              siteSettings={siteSettings}
+              onStartDirectChat={(p) => void handleStartDirectChat(p)}
+            />
+            <AdSenseSlot
+              placement="bursaFeed"
+              settings={siteSettings}
+              className="mt-5"
+              isAdmin={currentUser?.role === 'admin'}
+              onManageAds={() => {
+                setAdminInitialSubTab('seo');
+                switchTab('admin');
+              }}
+            />
+          </>
+        )}
+
         {activeTab === 'daftar' && (
-          <DaftarView
-            currentUser={currentUser}
-            isAuthLoading={isAuthLoading}
-            donors={donors}
-            onRegisterDonor={handleRegisterDonor}
-            onBulkRegisterDonors={handleBulkRegisterDonors}
-            onSelectDonorCard={(id) => {
-              setSelectedDonorId(id);
-              switchTab('kartu');
-            }}
-            onOpenEditDonor={(d) => setEditingDonor(d)}
-            onDeleteDonor={handleDeleteDonor}
-            onClaimDonor={handleClaimDonor}
-            onStartClaimRegister={(donor) => {
-              setClaimAuthDonor(donor);
-              setAuthModalMode('register');
-              setAuthModalOpen(true);
-            }}
-            onOpenAuthModal={openAuthModal}
-            onSwitchTab={switchTab}
-            onShowToast={showToast}
-            chatSettings={chatSettings}
-            siteSettings={siteSettings}
-            onStartDirectChat={(p) => void handleStartDirectChat(p)}
-          />
+          <>
+            <DaftarView
+              currentUser={currentUser}
+              isAuthLoading={isAuthLoading}
+              donors={donors}
+              onRegisterDonor={handleRegisterDonor}
+              onBulkRegisterDonors={handleBulkRegisterDonors}
+              onSelectDonorCard={(id) => {
+                setSelectedDonorId(id);
+                switchTab('kartu');
+              }}
+              onOpenEditDonor={(d) => setEditingDonor(d)}
+              onDeleteDonor={handleDeleteDonor}
+              onClaimDonor={handleClaimDonor}
+              onStartClaimRegister={(donor) => {
+                setClaimAuthDonor(donor);
+                setAuthModalMode('register');
+                setAuthModalOpen(true);
+              }}
+              onOpenAuthModal={openAuthModal}
+              onSwitchTab={switchTab}
+              onShowToast={showToast}
+              chatSettings={chatSettings}
+              siteSettings={siteSettings}
+              onStartDirectChat={(p) => void handleStartDirectChat(p)}
+            />
+            <AdSenseSlot
+              placement="daftarPage"
+              settings={siteSettings}
+              className="mt-5"
+              isAdmin={currentUser?.role === 'admin'}
+              onManageAds={() => {
+                setAdminInitialSubTab('seo');
+                switchTab('admin');
+              }}
+            />
+          </>
         )}
 
         {activeTab === 'request' && (
@@ -1232,52 +1272,88 @@ export default function App() {
         )}
 
         {activeTab === 'kartu' && (
-          <KartuView
-            currentUser={currentUser}
-            donors={donors}
-            selectedDonorId={selectedDonorId}
-            onSelectDonor={setSelectedDonorId}
-            cardSkin={cardSkin}
-            onSetCardSkin={setCardSkin}
-            onSaveDonorCardSkin={handleSaveDonorCardSkin}
-            appTheme={appTheme}
-            onRecordDonationToday={handleRecordDonationToday}
-            onCopyText={copyText}
-            onOpenQrVerify={(d) => setQrVerifyDonor(d)}
-            onOpenCertificate={(d) => setCertificateDonor(d)}
-            onToggleDonorAvailability={handleToggleDonorAvailability}
-            onShowToast={showToast}
-            chatSettings={chatSettings}
-            siteSettings={siteSettings}
-            onStartDirectChat={(p) => void handleStartDirectChat(p)}
-          />
+          <>
+            <KartuView
+              currentUser={currentUser}
+              donors={donors}
+              selectedDonorId={selectedDonorId}
+              onSelectDonor={setSelectedDonorId}
+              cardSkin={cardSkin}
+              onSetCardSkin={setCardSkin}
+              onSaveDonorCardSkin={handleSaveDonorCardSkin}
+              appTheme={appTheme}
+              onRecordDonationToday={handleRecordDonationToday}
+              onCopyText={copyText}
+              onOpenQrVerify={(d) => setQrVerifyDonor(d)}
+              onOpenCertificate={(d) => setCertificateDonor(d)}
+              onToggleDonorAvailability={handleToggleDonorAvailability}
+              onShowToast={showToast}
+              chatSettings={chatSettings}
+              siteSettings={siteSettings}
+              onStartDirectChat={(p) => void handleStartDirectChat(p)}
+            />
+            <AdSenseSlot
+              placement="kartuPage"
+              settings={siteSettings}
+              className="mt-5"
+              isAdmin={currentUser?.role === 'admin'}
+              onManageAds={() => {
+                setAdminInitialSubTab('seo');
+                switchTab('admin');
+              }}
+            />
+          </>
         )}
 
         {activeTab === 'utd' && (
-          <UtdView
-            bookings={bookings}
-            onOpenBookingModal={(utdId) => setBookingUtdId(utdId)}
-            onCancelBooking={handleCancelBooking}
-            onCopyText={copyText}
-            onFilterBursaByBlood={(bt) => setFilterBloodType(bt)}
-            onSwitchTab={switchTab}
-            onExportBackup={handleExportBackup}
-            onImportBackup={handleImportBackup}
-            onResetDemoData={handleResetDemoData}
-            onShowToast={showToast}
-          />
+          <>
+            <UtdView
+              bookings={bookings}
+              onOpenBookingModal={(utdId) => setBookingUtdId(utdId)}
+              onCancelBooking={handleCancelBooking}
+              onCopyText={copyText}
+              onFilterBursaByBlood={(bt) => setFilterBloodType(bt)}
+              onSwitchTab={switchTab}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
+              onResetDemoData={handleResetDemoData}
+              onShowToast={showToast}
+            />
+            <AdSenseSlot
+              placement="utdPage"
+              settings={siteSettings}
+              className="mt-5"
+              isAdmin={currentUser?.role === 'admin'}
+              onManageAds={() => {
+                setAdminInitialSubTab('seo');
+                switchTab('admin');
+              }}
+            />
+          </>
         )}
 
         {activeTab === 'donasi' && (
-          <DonasiView
-            currentUser={currentUser}
-            isAuthLoading={isAuthLoading}
-            donationSettings={donationSettings}
-            onCopyText={copyText}
-            onOpenAuthModal={openAuthModal}
-            onSwitchTab={switchTab}
-            onShowToast={showToast}
-          />
+          <>
+            <DonasiView
+              currentUser={currentUser}
+              isAuthLoading={isAuthLoading}
+              donationSettings={donationSettings}
+              onCopyText={copyText}
+              onOpenAuthModal={openAuthModal}
+              onSwitchTab={switchTab}
+              onShowToast={showToast}
+            />
+            <AdSenseSlot
+              placement="donasiPage"
+              settings={siteSettings}
+              className="mt-5"
+              isAdmin={currentUser?.role === 'admin'}
+              onManageAds={() => {
+                setAdminInitialSubTab('seo');
+                switchTab('admin');
+              }}
+            />
+          </>
         )}
 
         {activeTab === 'akun' && (
@@ -1320,11 +1396,25 @@ export default function App() {
             onDonationSettingsUpdated={setDonationSettings}
             chatSettings={chatSettings}
             onChatSettingsUpdated={setChatSettings}
+            onChatCleared={() => void directChat.refreshConversations({ silent: true })}
             initialSubTab={adminInitialSubTab}
             onSwitchTab={switchTab}
             onCopyText={copyText}
             onRefreshPlatformData={refreshPlatformData}
             onShowToast={showToast}
+          />
+        )}
+
+        {activeTab !== 'admin' && activeTab !== 'obrolan' && (
+          <AdSenseSlot
+            placement="footerBanner"
+            settings={siteSettings}
+            className="mt-6 mb-2"
+            isAdmin={currentUser?.role === 'admin'}
+            onManageAds={() => {
+              setAdminInitialSubTab('seo');
+              switchTab('admin');
+            }}
           />
         )}
           </>

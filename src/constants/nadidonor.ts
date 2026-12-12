@@ -11,6 +11,11 @@ import type {
   UtdLocation,
 } from '../types/nadidonor';
 
+import {
+  DEFAULT_ADSENSE_PLACEMENTS,
+  DEFAULT_ADSENSE_SLOTS,
+} from '../utils/adsense';
+
 export const DEFAULT_DONATION_SETTINGS: DonationSettings = {
   enabled: true,
   title: 'Dukung Operasional NadiDonor',
@@ -46,6 +51,9 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   googleAnalyticsId: '',
   adsensePublisherId: '',
   adsenseEnabled: false,
+  adsenseDemoMode: true,
+  adsensePlacements: { ...DEFAULT_ADSENSE_PLACEMENTS },
+  adsenseSlots: { ...DEFAULT_ADSENSE_SLOTS },
   adsTxtContent: '',
   showStockMonitor: true,
 };

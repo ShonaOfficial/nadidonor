@@ -749,3 +749,31 @@ export async function pruneOrphanChatPhotos(
   if (deleted > 0) saveLocalMediaMap(map);
   return deleted;
 }
+
+/**
+ * Permanently remove all chat_photo media assets from Cloudflare D1 (or local fallback store).
+ */
+export async function deleteAllChatPhotos(): Promise<number> {
+  if (isD1Configured()) {
+    await ensureD1Schema();
+    const countRows = await queryD1<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM media_assets WHERE purpose = 'chat_photo'`
+    );
+    const total = Number(countRows[0]?.cnt || 0);
+    if (total > 0) {
+      await queryD1(`DELETE FROM media_assets WHERE purpose = 'chat_photo'`);
+    }
+    return total;
+  }
+
+  const map = loadLocalMediaMap();
+  let deleted = 0;
+  for (const [id, asset] of map.entries()) {
+    if (asset.purpose === 'chat_photo') {
+      map.delete(id);
+      deleted += 1;
+    }
+  }
+  if (deleted > 0) saveLocalMediaMap(map);
+  return deleted;
+}

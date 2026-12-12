@@ -44,6 +44,8 @@ import {
 import {
   extractAdsensePublisherId,
   injectAdsenseIntoHtml,
+  resolveAdsensePlacements,
+  resolveAdsenseSlots,
   resolveAdsTxtContent,
   sanitizeAdsTxtContent,
   syncAdsTxtWithPublisherId,
@@ -771,6 +773,23 @@ function validateAndMergeSiteSettings(
   }
   if (input.adsenseEnabled !== undefined) {
     next.adsenseEnabled = Boolean(input.adsenseEnabled);
+  }
+  if (input.adsenseDemoMode !== undefined) {
+    next.adsenseDemoMode = Boolean(input.adsenseDemoMode);
+  }
+  if (input.adsensePlacements !== undefined && typeof input.adsensePlacements === 'object') {
+    next.adsensePlacements = resolveAdsensePlacements(
+      input.adsensePlacements as Partial<Record<string, boolean>>
+    );
+  } else {
+    next.adsensePlacements = resolveAdsensePlacements(next.adsensePlacements);
+  }
+  if (input.adsenseSlots !== undefined && typeof input.adsenseSlots === 'object') {
+    next.adsenseSlots = resolveAdsenseSlots(
+      input.adsenseSlots as Partial<Record<string, string>>
+    );
+  } else {
+    next.adsenseSlots = resolveAdsenseSlots(next.adsenseSlots);
   }
   if (next.adsenseEnabled && !next.adsensePublisherId) {
     return { error: 'Masukkan Publisher ID AdSense (ca-pub-...) sebelum mengaktifkan Google AdSense.' };
@@ -2394,8 +2413,50 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         };
       };
 
+      const touchChatPresence = async (userId: string, offline = false): Promise<string[]> => {
+        const now = Date.now();
+        const ttlMs = 45 * 1000;
+        const stored = await getCollection<Record<string, number>>(env, 'chatPresence', {});
+        const next: Record<string, number> = {};
+        let changed = false;
+        for (const [uid, ts] of Object.entries(stored || {})) {
+          if (typeof ts === 'number' && now - ts <= ttlMs) {
+            next[uid] = ts;
+          } else {
+            changed = true;
+          }
+        }
+        if (offline) {
+          if (next[userId] !== undefined) {
+            delete next[userId];
+            changed = true;
+          }
+        } else {
+          const prevTs = next[userId] || 0;
+          if (now - prevTs >= 8000) {
+            next[userId] = now;
+            changed = true;
+          } else {
+            next[userId] = prevTs || now;
+          }
+        }
+        if (changed) {
+          await saveCollection(env, 'chatPresence', next);
+        }
+        return Object.keys(next);
+      };
+
+      if (method === 'POST' && pathname === '/api/chat/presence') {
+        const body = (await request.json().catch(() => ({}))) as { offline?: unknown };
+        const onlineUserIds = await touchChatPresence(currentUser.id, Boolean(body.offline));
+        return jsonResponse({ ok: true, onlineUserIds });
+      }
+
       if (method === 'GET' && pathname === '/api/chat/conversations') {
-        const { conversations, chatSettings } = await enforceChatRetention(false);
+        const [{ conversations, chatSettings }, onlineUserIds] = await Promise.all([
+          enforceChatRetention(false),
+          touchChatPresence(currentUser.id, false),
+        ]);
         const allUsers = await listUsers(env);
         const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
         const list = conversations
@@ -2404,7 +2465,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
         return jsonResponse({
           conversations: list,
-          onlineUserIds: [],
+          onlineUserIds,
           chatSettings,
         });
       }
@@ -4311,7 +4372,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           );
         }
         await saveCollection(env, 'chatSettings', settings);
-        await runScheduledChatCleanup(env);
+        const cleanup = await runScheduledChatCleanup(env);
         await appendAuditLog(
           env,
           currentUser.id,
@@ -4319,7 +4380,85 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           'ADMIN_CHAT_SETTINGS_UPDATE',
           `Memperbarui pengaturan obrolan & WA (URL akhir: ${settings.chatFooterUrl}, hapus otomatis default: ${getChatAutoDeleteLabel(settings.defaultAutoDeleteHours)})`
         );
-        return jsonResponse({ chatSettings: settings });
+        return jsonResponse({ chatSettings: settings, cleanup });
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/chat/prune-now') {
+        const cleanup = await runScheduledChatCleanup(env);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_CHAT_PRUNE_EXPIRED',
+          `Membersihkan pesan & foto obrolan kedaluwarsa (${cleanup.prunedMessagesCount} pesan, ${cleanup.deletedMediaCount} foto media D1)`
+        );
+        return jsonResponse({ ok: true, ...cleanup });
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/chat/clear-all') {
+        const existingConversations = await getCollection<ChatConversation[]>(
+          env,
+          'conversations',
+          []
+        );
+        const deletedConversationsCount = existingConversations.length;
+        const deletedMessagesCount = existingConversations.reduce(
+          (sum, c) => sum + (Array.isArray(c.messages) ? c.messages.length : 0),
+          0
+        );
+        const referencedMediaIds = new Set<string>();
+        for (const c of existingConversations) {
+          for (const m of c.messages || []) {
+            if (m.imageMediaId && /^[a-zA-Z0-9_-]{8,64}$/.test(m.imageMediaId)) {
+              referencedMediaIds.add(m.imageMediaId);
+            } else if (typeof m.imageUrl === 'string' && m.imageUrl.startsWith('/api/media/')) {
+              const derived = m.imageUrl.slice('/api/media/'.length).trim();
+              if (/^[a-zA-Z0-9_-]{8,64}$/.test(derived)) {
+                referencedMediaIds.add(derived);
+              }
+            }
+          }
+        }
+
+        await saveCollection(env, 'conversations', []);
+
+        let deletedMediaCount = 0;
+        if (hasD1Config(env)) {
+          await ensureD1Schema(env);
+          const countRows = await queryD1<{ cnt: number }>(
+            env,
+            `SELECT COUNT(*) AS cnt FROM media_assets WHERE purpose = 'chat_photo'`
+          );
+          deletedMediaCount = Number(countRows[0]?.cnt || 0);
+          if (deletedMediaCount > 0) {
+            await queryD1(env, `DELETE FROM media_assets WHERE purpose = 'chat_photo'`);
+          }
+          for (const mediaId of referencedMediaIds) {
+            await queryD1(env, 'DELETE FROM media_assets WHERE id = ?', [mediaId]);
+          }
+        } else {
+          for (const [id, asset] of memMedia.entries()) {
+            if (asset.purpose === 'chat_photo' || referencedMediaIds.has(id)) {
+              memMedia.delete(id);
+              deletedMediaCount += 1;
+            }
+          }
+        }
+
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_CHAT_CLEAR_ALL',
+          `Menghapus permanen seluruh obrolan (${deletedConversationsCount} percakapan, ${deletedMessagesCount} pesan, ${deletedMediaCount} media foto D1)`
+        );
+
+        return jsonResponse({
+          ok: true,
+          deletedConversationsCount,
+          deletedMessagesCount,
+          deletedMediaCount,
+        });
       }
 
       if (method === 'PATCH' && pathname === '/api/admin/donation-settings') {

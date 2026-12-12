@@ -91,15 +91,15 @@ export function useDirectChat(
     []
   );
 
-  const refreshConversations = useCallback(async () => {
+  const refreshConversations = useCallback(async (options?: { silent?: boolean }) => {
     if (!currentUserRef.current) {
       setConversations([]);
       setOnlineUserIds([]);
       return;
     }
-    setLoading(true);
+    if (!options?.silent) setLoading(true);
     try {
-      const res = await fetch('/api/chat/conversations', { credentials: 'same-origin' });
+      const res = await fetch('/api/chat/conversations', { credentials: 'include' });
       if (!res.ok) return;
       const data = (await res.json()) as {
         conversations?: ChatConversation[];
@@ -107,6 +107,10 @@ export function useDirectChat(
       };
       if (Array.isArray(data.conversations)) {
         setConversations(data.conversations);
+        setActiveConversationId((prev) => {
+          if (prev && data.conversations!.some((c) => c.id === prev)) return prev;
+          return data.conversations![0]?.id || null;
+        });
       }
       if (Array.isArray(data.onlineUserIds)) {
         setOnlineUserIds(data.onlineUserIds);
@@ -114,7 +118,7 @@ export function useDirectChat(
     } catch {
       // ignore transient network errors
     } finally {
-      setLoading(false);
+      if (!options?.silent) setLoading(false);
     }
   }, []);
 
@@ -135,7 +139,7 @@ export function useDirectChat(
     try {
       await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/read`, {
         method: 'PATCH',
-        credentials: 'same-origin',
+        credentials: 'include',
       });
     } catch {
       // ignore
@@ -152,7 +156,7 @@ export function useDirectChat(
         const res = await fetch('/api/chat/conversations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
+          credentials: 'include',
           body: JSON.stringify(payload),
         });
         const data = (await res.json().catch(() => ({}))) as {
@@ -194,7 +198,7 @@ export function useDirectChat(
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            credentials: 'same-origin',
+            credentials: 'include',
             body: JSON.stringify({
               text: cleanText,
               ...(imageMediaId ? { imageMediaId, imageSource } : {}),
@@ -233,7 +237,7 @@ export function useDirectChat(
           {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            credentials: 'same-origin',
+            credentials: 'include',
             body: JSON.stringify({ autoDeleteHours }),
           }
         );
@@ -314,6 +318,7 @@ export function useDirectChat(
     refreshConversations();
 
     let cancelled = false;
+    let pingTimer: number | null = null;
     const connectWs = () => {
       if (cancelled || typeof window === 'undefined') return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -331,8 +336,18 @@ export function useDirectChat(
         if (cancelled) return;
         reconnectAttemptRef.current = 0;
         setWsConnected(true);
+        if (pingTimer) window.clearInterval(pingTimer);
+        pingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({ type: 'chat:ping' }));
+            } catch {
+              // ignore
+            }
+          }
+        }, 25000);
         // Re-sync state upon reconnect
-        refreshConversations();
+        void refreshConversations({ silent: true });
       };
 
       ws.onmessage = (event) => {
@@ -343,6 +358,10 @@ export function useDirectChat(
             if (Array.isArray(data.onlineUserIds)) {
               setOnlineUserIds(data.onlineUserIds);
             }
+          } else if (data.type === 'chat:cleared') {
+            setConversations([]);
+            setActiveConversationId(null);
+            setTypingByConv({});
           } else if (data.type === 'chat:conversation' && data.conversation) {
             mergeConversation(data.conversation, { replaceMessages: true });
           } else if (data.type === 'chat:message' && data.conversation) {
@@ -403,6 +422,10 @@ export function useDirectChat(
         if (cancelled) return;
         setWsConnected(false);
         wsRef.current = null;
+        if (pingTimer) {
+          window.clearInterval(pingTimer);
+          pingTimer = null;
+        }
         // Exponential backoff capped at 30s
         const attempt = Math.min(reconnectAttemptRef.current + 1, 5);
         reconnectAttemptRef.current = attempt;
@@ -425,6 +448,10 @@ export function useDirectChat(
 
     return () => {
       cancelled = true;
+      if (pingTimer) {
+        window.clearInterval(pingTimer);
+        pingTimer = null;
+      }
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -443,6 +470,70 @@ export function useDirectChat(
       }
     };
   }, [currentUser?.id, markRead, mergeConversation, onNotify, refreshConversations]);
+
+  // Presence heartbeat & live sync fallback when WebSocket is unavailable (e.g., Cloudflare Workers)
+  useEffect(() => {
+    if (!currentUser?.id) return;
+
+    const sendPresence = (offline = false) => {
+      try {
+        if (offline && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          const blob = new Blob([JSON.stringify({ offline: true })], { type: 'application/json' });
+          navigator.sendBeacon('/api/chat/presence', blob);
+          return;
+        }
+        void fetch('/api/chat/presence', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ offline }),
+          keepalive: offline,
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { onlineUserIds?: string[] } | null) => {
+            if (data && Array.isArray(data.onlineUserIds)) {
+              setOnlineUserIds(data.onlineUserIds);
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // ignore transient errors
+      }
+    };
+
+    sendPresence(false);
+
+    let fallbackTimer: number | null = null;
+    if (!wsConnected) {
+      fallbackTimer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void refreshConversations({ silent: true });
+      }, 4000);
+    }
+
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      sendPresence(false);
+      if (!wsConnected) {
+        void refreshConversations({ silent: true });
+      }
+    };
+
+    const onUnload = () => {
+      sendPresence(true);
+    };
+
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('beforeunload', onUnload);
+
+    return () => {
+      if (fallbackTimer) window.clearInterval(fallbackTimer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }, [currentUser?.id, wsConnected, refreshConversations]);
 
   const unreadTotal = useMemo(
     () => conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0),

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { SiteSettings } from '../types/nadidonor';
-import { extractAdsensePublisherId } from '../utils/adsense';
+import { extractAdsensePublisherId, isDemoAdsensePublisherId } from '../utils/adsense';
 
 interface SeoHeadManagerProps {
   settings: SiteSettings;
@@ -132,21 +132,22 @@ export const SeoHeadManager: React.FC<SeoHeadManagerProps> = ({ settings }) => {
       existingGa.remove();
     }
 
-    // Google AdSense: always set google-adsense-account meta tag whenever a valid Publisher ID is configured
+    // Google AdSense: always set google-adsense-account meta tag whenever a valid non-demo Publisher ID is configured
     const pubId = extractAdsensePublisherId(settings.adsensePublisherId);
+    const hasRealPubId = Boolean(pubId && !isDemoAdsensePublisherId(pubId));
     const existingAdsense =
       document.getElementById('nadidonor-adsense-src') ||
       document.head.querySelector<HTMLScriptElement>(
         'script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]'
       );
-    if (pubId) {
+    if (hasRealPubId) {
       upsertMetaByName('google-adsense-account', pubId);
     } else {
       upsertMetaByName('google-adsense-account', '');
     }
 
-    // Load Auto Ads script only when explicitly enabled & valid ca-pub- ID
-    if (settings.adsenseEnabled && pubId) {
+    // Load AdSense script only when explicitly enabled & valid non-demo ca-pub- ID
+    if (settings.adsenseEnabled && hasRealPubId) {
       const adsSrc = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(pubId)}`;
       if (!existingAdsense || existingAdsense.getAttribute('src') !== adsSrc) {
         if (existingAdsense) existingAdsense.remove();

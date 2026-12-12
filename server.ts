@@ -29,6 +29,7 @@ import {
 } from './server/oauthHelpers.ts';
 import {
   appendAuditLog,
+  deleteAllChatPhotos,
   deleteMediaAsset,
   deleteMediaAssetsByIds,
   deleteUserInD1,
@@ -88,6 +89,8 @@ import {
 import {
   extractAdsensePublisherId,
   injectAdsenseIntoHtml,
+  resolveAdsensePlacements,
+  resolveAdsenseSlots,
   resolveAdsTxtContent,
   sanitizeAdsTxtContent,
   syncAdsTxtWithPublisherId,
@@ -462,6 +465,23 @@ function validateAndMergeSiteSettings(
   }
   if (input.adsenseEnabled !== undefined) {
     next.adsenseEnabled = Boolean(input.adsenseEnabled);
+  }
+  if (input.adsenseDemoMode !== undefined) {
+    next.adsenseDemoMode = Boolean(input.adsenseDemoMode);
+  }
+  if (input.adsensePlacements !== undefined && typeof input.adsensePlacements === 'object') {
+    next.adsensePlacements = resolveAdsensePlacements(
+      input.adsensePlacements as Partial<Record<string, boolean>>
+    );
+  } else {
+    next.adsensePlacements = resolveAdsensePlacements(next.adsensePlacements);
+  }
+  if (input.adsenseSlots !== undefined && typeof input.adsenseSlots === 'object') {
+    next.adsenseSlots = resolveAdsenseSlots(
+      input.adsenseSlots as Partial<Record<string, string>>
+    );
+  } else {
+    next.adsenseSlots = resolveAdsenseSlots(next.adsenseSlots);
   }
   if (next.adsenseEnabled && !next.adsensePublisherId) {
     return { error: 'Masukkan Publisher ID AdSense (ca-pub-...) sebelum mengaktifkan Google AdSense.' };
@@ -2714,9 +2734,23 @@ app.patch('/api/admin/site-settings', requireOriginForMutation, requireAdmin, (r
 // =========================================================================
 
 const chatClients = new Map<string, Set<WebSocket>>();
+const httpChatPresence = new Map<string, number>();
+const CHAT_PRESENCE_TTL_MS = 45 * 1000;
 
 function getOnlineChatUserIds(): string[] {
-  return Array.from(chatClients.keys());
+  const now = Date.now();
+  const ids = new Set<string>();
+  for (const uid of chatClients.keys()) {
+    ids.add(uid);
+  }
+  for (const [uid, ts] of httpChatPresence.entries()) {
+    if (now - ts <= CHAT_PRESENCE_TTL_MS) {
+      ids.add(uid);
+    } else {
+      httpChatPresence.delete(uid);
+    }
+  }
+  return Array.from(ids);
 }
 
 function sendChatEventToUsers(userIds: string[], payload: Record<string, unknown>): void {
@@ -2736,20 +2770,23 @@ function sendChatEventToUsers(userIds: string[], payload: Record<string, unknown
   }
 }
 
-function broadcastChatPresence(): void {
-  const onlineUserIds = getOnlineChatUserIds();
-  const payload = JSON.stringify({ type: 'chat:presence', onlineUserIds });
+function broadcastChatEventToAll(payload: Record<string, unknown>): void {
+  const serialized = JSON.stringify(payload);
   for (const sockets of chatClients.values()) {
     for (const sock of sockets) {
       if (sock.readyState === 1) {
         try {
-          sock.send(payload);
+          sock.send(serialized);
         } catch {
           // ignore broken socket
         }
       }
     }
   }
+}
+
+function broadcastChatPresence(): void {
+  broadcastChatEventToAll({ type: 'chat:presence', onlineUserIds: getOnlineChatUserIds() });
 }
 
 function parseRawCookieHeader(cookieHeader?: string): Record<string, string> {
@@ -2896,12 +2933,85 @@ app.patch('/api/admin/chat-settings', requireOriginForMutation, requireAdmin, as
     `Memperbarui pengaturan obrolan & template WA (URL akhir: ${settings.chatFooterUrl}, auto-hapus default: ${settings.defaultAutoDeleteHours ?? 168} jam)`
   );
   saveStore(store);
-  await enforceChatRetentionAndCleanup(store, { pruneOrphans: true });
-  res.json({ chatSettings: store.chatSettings });
+  const cleanup = await enforceChatRetentionAndCleanup(store, { pruneOrphans: true });
+  res.json({ chatSettings: store.chatSettings, cleanup });
+});
+
+app.post('/api/admin/chat/prune-now', requireOriginForMutation, requireAdmin, async (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  const cleanup = await enforceChatRetentionAndCleanup(store, { pruneOrphans: true });
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'ADMIN_CHAT_PRUNE_EXPIRED',
+    `Membersihkan pesan & foto obrolan kedaluwarsa (${cleanup.prunedMessagesCount} pesan, ${cleanup.deletedMediaCount} foto media)`
+  );
+  saveStore(store);
+  res.json({ ok: true, ...cleanup });
+});
+
+app.post('/api/admin/chat/clear-all', requireOriginForMutation, requireAdmin, async (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  const existingConversations = Array.isArray(store.conversations) ? store.conversations : [];
+  const deletedConversationsCount = existingConversations.length;
+  const deletedMessagesCount = existingConversations.reduce(
+    (sum, conv) => sum + (Array.isArray(conv.messages) ? conv.messages.length : 0),
+    0
+  );
+  const referencedIds = Array.from(collectReferencedChatMediaIds(existingConversations));
+
+  store.conversations = [];
+  saveStore(store);
+
+  let deletedMediaCount = await deleteAllChatPhotos().catch((err) => {
+    console.error('Failed to delete all chat photos:', err);
+    return 0;
+  });
+  if (referencedIds.length > 0) {
+    // Also clean up any referenced chat media IDs just in case
+    const extraDeleted = await deleteMediaAssetsByIds(referencedIds).catch(() => 0);
+    if (deletedMediaCount === 0 && extraDeleted > 0) {
+      deletedMediaCount = extraDeleted;
+    }
+  }
+
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'ADMIN_CHAT_CLEAR_ALL',
+    `Menghapus permanen seluruh obrolan (${deletedConversationsCount} percakapan, ${deletedMessagesCount} pesan, ${deletedMediaCount} media foto D1)`
+  );
+  saveStore(store);
+
+  broadcastChatEventToAll({ type: 'chat:cleared' });
+
+  res.json({
+    ok: true,
+    deletedConversationsCount,
+    deletedMessagesCount,
+    deletedMediaCount,
+  });
+});
+
+app.post('/api/chat/presence', requireOriginForMutation, requireAuth, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const offline = Boolean((req.body as { offline?: unknown } | undefined)?.offline);
+  if (offline) {
+    httpChatPresence.delete(currentUser.id);
+  } else {
+    httpChatPresence.set(currentUser.id, Date.now());
+  }
+  broadcastChatPresence();
+  res.json({ ok: true, onlineUserIds: getOnlineChatUserIds() });
 });
 
 app.get('/api/chat/conversations', requireAuth, async (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  httpChatPresence.set(currentUser.id, Date.now());
   const store = loadStore();
   await enforceChatRetentionAndCleanup(store);
   const list = (store.conversations || [])

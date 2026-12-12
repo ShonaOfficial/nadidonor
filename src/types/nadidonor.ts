@@ -171,6 +171,18 @@ export interface ToastMessage {
   isError?: boolean;
 }
 
+export type AdsensePlacementKey =
+  | 'topBanner'
+  | 'bursaFeed'
+  | 'daftarPage'
+  | 'kartuPage'
+  | 'utdPage'
+  | 'donasiPage'
+  | 'footerBanner';
+
+export type AdsensePlacementConfig = Record<AdsensePlacementKey, boolean>;
+export type AdsenseSlotsConfig = Record<AdsensePlacementKey, string>;
+
 export interface SiteSettings {
   siteTitle: string;
   siteDescription: string;
@@ -186,6 +198,9 @@ export interface SiteSettings {
   googleAnalyticsId: string;
   adsensePublisherId: string;
   adsenseEnabled: boolean;
+  adsenseDemoMode?: boolean;
+  adsensePlacements?: Partial<AdsensePlacementConfig>;
+  adsenseSlots?: Partial<AdsenseSlotsConfig>;
   adsTxtContent?: string;
   showStockMonitor?: boolean;
   updatedAt?: string;

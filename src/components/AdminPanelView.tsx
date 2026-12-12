@@ -32,9 +32,14 @@ import {
   parseChatAutoDeleteHours,
 } from '../utils/chatRetention';
 import {
+  ADSENSE_PLACEMENT_LIST,
   buildAdsenseMetaTagHtml,
   buildDefaultAdsTxtLine,
+  buildDemoAdsenseSnippet,
   extractAdsensePublisherId,
+  parseAdsenseSlotSnippet,
+  resolveAdsensePlacements,
+  resolveAdsenseSlots,
   syncAdsTxtWithPublisherId,
 } from '../utils/adsense';
 
@@ -53,6 +58,7 @@ interface AdminPanelViewProps {
   onDonationSettingsUpdated: (settings: DonationSettings) => void;
   chatSettings: ChatSettings;
   onChatSettingsUpdated: (settings: ChatSettings) => void;
+  onChatCleared?: () => void;
   initialSubTab?: AdminSubTab;
   onSwitchTab: (tab: TabId) => void;
   onCopyText: (text: string, title: string) => void;
@@ -73,6 +79,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   onDonationSettingsUpdated,
   chatSettings,
   onChatSettingsUpdated,
+  onChatCleared,
   initialSubTab,
   onSwitchTab,
   onCopyText,
@@ -150,6 +157,24 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   // Chat & WhatsApp Message Template Settings State
   const [chatForm, setChatForm] = useState<ChatSettings>(chatSettings);
   const [savingChat, setSavingChat] = useState(false);
+  const [confirmClearAllChats, setConfirmClearAllChats] = useState(false);
+  const [clearingAllChats, setClearingAllChats] = useState(false);
+  const [pruningExpiredChats, setPruningExpiredChats] = useState(false);
+
+  const chatPhotosCount = useMemo(
+    () => mediaAssets.filter((m) => m.purpose === 'chat_photo').length,
+    [mediaAssets]
+  );
+
+  const resolvedAdPlacements = useMemo(
+    () => resolveAdsensePlacements(siteForm.adsensePlacements),
+    [siteForm.adsensePlacements]
+  );
+
+  const resolvedAdSlots = useMemo(
+    () => resolveAdsenseSlots(siteForm.adsenseSlots),
+    [siteForm.adsenseSlots]
+  );
 
   useEffect(() => {
     if (initialSubTab) {
@@ -690,7 +715,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       onChatSettingsUpdated(data.chatSettings);
       onShowToast(
         'Pengaturan Obrolan & WA Disimpan',
-        'Template pesan WhatsApp dan tautan akhir pesan langsung aktif di seluruh halaman.'
+        'Jadwal hapus otomatis, template pesan WhatsApp, dan URL akhir pesan langsung aktif.'
       );
       void loadOverview();
     } catch {
@@ -698,6 +723,91 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     } finally {
       setSavingChat(false);
     }
+  };
+
+  const handlePruneExpiredChats = async () => {
+    setPruningExpiredChats(true);
+    try {
+      const resp = await fetch('/api/admin/chat/prune-now', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        prunedMessagesCount?: number;
+        deletedMediaCount?: number;
+        error?: string;
+      };
+      if (!resp.ok) {
+        onShowToast(
+          'Gagal Membersihkan Pesan Kedaluwarsa',
+          data.error || 'Terjadi kesalahan saat membersihkan data obrolan.',
+          true
+        );
+        return;
+      }
+      onShowToast(
+        'Pembersihan Kedaluwarsa Selesai',
+        `${data.prunedMessagesCount || 0} pesan kedaluwarsa & ${data.deletedMediaCount || 0} media foto obrolan dihapus dari D1.`
+      );
+      onChatCleared?.();
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menghubungi server untuk pembersihan obrolan.', true);
+    } finally {
+      setPruningExpiredChats(false);
+    }
+  };
+
+  const handleClearAllChats = async () => {
+    setClearingAllChats(true);
+    try {
+      const resp = await fetch('/api/admin/chat/clear-all', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        deletedConversationsCount?: number;
+        deletedMessagesCount?: number;
+        deletedMediaCount?: number;
+        error?: string;
+      };
+      if (!resp.ok) {
+        onShowToast(
+          'Gagal Membersihkan Semua Obrolan',
+          data.error || 'Operasi pembersihan ditolak server.',
+          true
+        );
+        return;
+      }
+      setConfirmClearAllChats(false);
+      onShowToast(
+        'Semua Obrolan & Media Dibersihkan',
+        `${data.deletedConversationsCount || 0} percakapan, ${data.deletedMessagesCount || 0} pesan, dan ${data.deletedMediaCount || 0} media foto telah dihapus permanen dari D1.`
+      );
+      onChatCleared?.();
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menghapus seluruh pesan & media chat.', true);
+    } finally {
+      setClearingAllChats(false);
+    }
+  };
+
+  const handleLoadDemoAdsenseSlots = () => {
+    const pub = extractAdsensePublisherId(siteForm.adsensePublisherId) || undefined;
+    const nextSlots: Record<string, string> = {};
+    for (const item of ADSENSE_PLACEMENT_LIST) {
+      nextSlots[item.key] = buildDemoAdsenseSnippet(item.defaultDemoSlot, item.defaultFormat, pub);
+    }
+    setSiteForm((prev) => ({
+      ...prev,
+      adsenseDemoMode: true,
+      adsenseSlots: nextSlots,
+    }));
+    onShowToast(
+      'Kode Demo AdSense Dimuat',
+      'Seluruh slot telah diisi contoh kode AdSense yang dapat Anda edit. Klik Simpan untuk menerapkan.'
+    );
   };
 
   const handleDeleteDonationComment = async (commentId: string) => {
@@ -2616,6 +2726,153 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </div>
             </section>
           </div>
+
+          {/* AdSense Placements & Editable Demo/Live Ad Unit Codes */}
+          <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="fluid-h2 font-extrabold">
+                  Pengaturan Letak Iklan &amp; Kode Unit AdSense
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Pilih posisi iklan yang ingin ditampilkan di aplikasi. Kode AdSense demo sudah terpasang siap pakai dan dapat langsung Anda edit atau ganti dengan kode unit iklan Google AdSense asli Anda.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleLoadDemoAdsenseSlots}
+                className="btn-tactile min-h-0 px-3.5 py-2 rounded-xl text-[11px] font-extrabold shrink-0"
+              >
+                Muat Kode Demo Bawaan
+              </button>
+            </div>
+
+            <label className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer">
+              <div>
+                <p className="text-xs font-extrabold">
+                  Mode Pratinjau Iklan Demo (Editable oleh Admin)
+                </p>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Saat aktif, posisi iklan yang dicentang menampilkan banner pratinjau AdSense Demo agar Anda dapat memeriksa tata letak. Matikan mode demo setelah mengisi Publisher ID &amp; Slot ID Google AdSense asli.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={siteForm.adsenseDemoMode !== false}
+                onChange={(e) =>
+                  setSiteForm((prev) => ({ ...prev, adsenseDemoMode: e.target.checked }))
+                }
+                className="w-5 h-5 accent-rose-600 rounded shrink-0"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 desk:grid-cols-2 gap-4">
+              {ADSENSE_PLACEMENT_LIST.map((item) => {
+                const enabled = Boolean(resolvedAdPlacements[item.key]);
+                const slotCode = resolvedAdSlots[item.key] || '';
+                const parsedSlot = parseAdsenseSlotSnippet(
+                  slotCode,
+                  siteForm.adsensePublisherId,
+                  item.defaultFormat
+                );
+
+                return (
+                  <div
+                    key={item.key}
+                    className="surface-inset rounded-2xl p-4 space-y-2.5 flex flex-col justify-between"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <label className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={enabled}
+                            onChange={(e) =>
+                              setSiteForm((prev) => ({
+                                ...prev,
+                                adsensePlacements: {
+                                  ...resolveAdsensePlacements(prev.adsensePlacements),
+                                  [item.key]: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="w-4 h-4 mt-0.5 accent-rose-600 rounded shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold">{item.label}</p>
+                            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {item.description}
+                            </p>
+                          </div>
+                        </label>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                            !enabled
+                              ? 'surface-card opacity-70'
+                              : parsedSlot.isLiveReady && siteForm.adsenseEnabled && siteForm.adsenseDemoMode === false
+                                ? 'pill-ok'
+                                : 'pill-warn'
+                          }`}
+                        >
+                          {!enabled
+                            ? 'Nonaktif'
+                            : parsedSlot.isLiveReady && siteForm.adsenseEnabled && siteForm.adsenseDemoMode === false
+                              ? 'Live AdSense'
+                              : 'Mode Demo'}
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                            Kode Unit AdSense / Slot ID
+                          </label>
+                          <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                            slot: {parsedSlot.slot} · {parsedSlot.format}
+                          </span>
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={slotCode}
+                          onChange={(e) =>
+                            setSiteForm((prev) => ({
+                              ...prev,
+                              adsenseSlots: {
+                                ...resolveAdsenseSlots(prev.adsenseSlots),
+                                [item.key]: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder={buildDemoAdsenseSnippet(item.defaultDemoSlot, item.defaultFormat)}
+                          className="field-control w-full rounded-xl px-3 py-2 text-[11px] font-mono leading-relaxed"
+                        />
+                      </div>
+                    </div>
+
+                    <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      Tempel kode <code>&lt;ins class=&quot;adsbygoogle&quot; ...&gt;&lt;/ins&gt;</code> dari Google AdSense atau cukup masukkan angka <code>data-ad-slot</code>.
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div
+              className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t"
+              style={{ borderColor: 'var(--border-control)' }}
+            >
+              <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                {Object.values(resolvedAdPlacements).filter(Boolean).length} dari {ADSENSE_PLACEMENT_LIST.length} letak iklan aktif.
+              </span>
+              <button
+                type="submit"
+                disabled={savingSeo}
+                className="btn-cta px-5 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+              >
+                {savingSeo ? 'Menyimpan...' : 'Simpan Letak & Kode Iklan AdSense'}
+              </button>
+            </div>
+          </section>
         </form>
       )}
 
@@ -2771,12 +3028,102 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </div>
             </section>
 
-            {/* Live Preview Column */}
-            <section className="desk:col-span-5 surface-card rounded-3xl p-5 sm:p-6 space-y-4">
-              <h3 className="fluid-h2 font-extrabold">Pratinjau Pesan WhatsApp</h3>
-              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Contoh tampilan pesan otomatis yang akan muncul di WhatsApp pengguna, dengan tautan URL di bagian akhir:
-              </p>
+            {/* Right Column: Chat Cleanup / D1 Media Controls + WhatsApp Preview */}
+            <div className="desk:col-span-5 space-y-5">
+              <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+                <div>
+                  <h3 className="fluid-h2 font-extrabold">Pembersihan Pesan &amp; Media Chat (D1)</h3>
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    Kelola ruang penyimpanan Cloudflare D1 dengan membersihkan pesan kedaluwarsa atau menghapus seluruh isi obrolan beserta foto media pengguna secara permanen.
+                  </p>
+                </div>
+
+                <div className="surface-inset rounded-2xl p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: 'var(--text-secondary)' }}>Foto Obrolan Tersimpan (D1)</span>
+                    <span className="font-extrabold">{chatPhotosCount} berkas</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: 'var(--text-secondary)' }}>Batas Hapus Otomatis Default</span>
+                    <span className="font-extrabold">
+                      {CHAT_AUTO_DELETE_OPTIONS.find(
+                        (o) => o.hours === (chatForm.defaultAutoDeleteHours ?? 168)
+                      )?.label || '7 Hari'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handlePruneExpiredChats()}
+                    disabled={pruningExpiredChats || clearingAllChats}
+                    className="w-full btn-tactile px-4 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                  >
+                    {pruningExpiredChats
+                      ? 'Membersihkan Pesan Kedaluwarsa...'
+                      : 'Bersihkan Pesan & Foto Kedaluwarsa Sekarang'}
+                  </button>
+
+                  <div
+                    className="rounded-2xl p-3.5 border space-y-2.5"
+                    style={{
+                      borderColor: 'rgba(225, 29, 72, 0.35)',
+                      background: 'rgba(225, 29, 72, 0.06)',
+                    }}
+                  >
+                    <div>
+                      <p className="text-xs font-extrabold text-rose-600 dark:text-rose-400">
+                        Bersihkan Semua Isi Pesan &amp; Media Chat Pengguna
+                      </p>
+                      <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        Menghapus permanen seluruh riwayat percakapan, pesan teks, dan semua foto chat (<code>chat_photo</code>) dari database Cloudflare D1.
+                      </p>
+                    </div>
+
+                    {!confirmClearAllChats ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearAllChats(true)}
+                        disabled={clearingAllChats}
+                        className="w-full px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition disabled:opacity-60"
+                      >
+                        Bersihkan Semua Pesan &amp; Media Chat
+                      </button>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                          Konfirmasi: Tindakan ini permanen dan menghapus seluruh chat + foto di D1. Lanjutkan?
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleClearAllChats()}
+                            disabled={clearingAllChats}
+                            className="flex-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-60"
+                          >
+                            {clearingAllChats ? 'Menghapus...' : 'Ya, Hapus Semua Permanen'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearAllChats(false)}
+                            disabled={clearingAllChats}
+                            className="px-3 py-2 rounded-xl text-xs font-extrabold btn-tactile"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+                <h3 className="fluid-h2 font-extrabold">Pratinjau Pesan WhatsApp</h3>
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Contoh tampilan pesan otomatis yang akan muncul di WhatsApp pengguna, dengan tautan URL di bagian akhir:
+                </p>
 
               <div className="space-y-3">
                 <div className="surface-inset rounded-2xl p-3.5 space-y-1.5">
@@ -2839,7 +3186,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   </p>
                 </div>
               </div>
-            </section>
+              </section>
+            </div>
           </div>
         </form>
       )}
