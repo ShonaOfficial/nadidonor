@@ -36,6 +36,7 @@ export interface BulkDonorItemInput {
 
 interface DaftarViewProps {
   currentUser: AuthUser | null;
+  isAuthLoading?: boolean;
   donors: Donor[];
   onRegisterDonor: (
     donor: Omit<Donor, 'id' | 'registeredAt' | 'donations'>,
@@ -62,6 +63,7 @@ interface DaftarViewProps {
 
 export const DaftarView: React.FC<DaftarViewProps> = ({
   currentUser,
+  isAuthLoading = false,
   donors,
   onRegisterDonor,
   onBulkRegisterDonors,
@@ -551,7 +553,34 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
       </div>
 
       {subTab === 'form' ? (
-        !currentUser ? (
+        isAuthLoading ? (
+          <div
+            className="space-y-4"
+            role="status"
+            aria-busy="true"
+            aria-label="Memeriksa sesi pendaftaran pendonor"
+          >
+            <div className="surface-card rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="h-10 w-64 rounded-xl auth-skeleton" />
+              <div className="h-5 w-44 rounded-full auth-skeleton" />
+            </div>
+            <div className="surface-card rounded-3xl p-5 sm:p-6 space-y-5">
+              <div className="space-y-2">
+                <div className="h-5 w-52 rounded-lg auth-skeleton" />
+                <div className="h-3.5 w-72 max-w-full rounded-md auth-skeleton" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="h-11 rounded-xl auth-skeleton" />
+                <div className="h-11 rounded-xl auth-skeleton" />
+                <div className="h-11 rounded-xl auth-skeleton" />
+                <div className="h-11 rounded-xl auth-skeleton" />
+              </div>
+              <div className="flex justify-end">
+                <div className="h-11 w-48 rounded-xl auth-skeleton" />
+              </div>
+            </div>
+          </div>
+        ) : !currentUser ? (
           <div className="surface-card rounded-3xl p-6 sm:p-10 text-center max-w-2xl mx-auto space-y-4">
             <span className="pill-warn px-3 py-1 rounded-full text-[11px] font-extrabold uppercase inline-block">
               Masuk Akun Diperlukan
@@ -1402,7 +1431,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                   d.createdByUserName && (d.phoneOnlyRegistration || !d.ownerUserId)
                 );
                 const isClaimable = Boolean(
-                  !d.ownerUserId && (!currentUser || !myLinkedDonor)
+                  !isAuthLoading && !d.ownerUserId && (!currentUser || !myLinkedDonor)
                 );
 
                 return (

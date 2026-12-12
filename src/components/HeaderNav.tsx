@@ -10,6 +10,7 @@ interface HeaderNavProps {
   openRequestCount: number;
   unreadChatCount?: number;
   currentUser: AuthUser | null;
+  isAuthLoading?: boolean;
   onOpenAuthModal: (mode?: 'login' | 'register') => void;
 }
 
@@ -98,6 +99,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   openRequestCount,
   unreadChatCount = 0,
   currentUser,
+  isAuthLoading = false,
   onOpenAuthModal,
 }) => {
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
@@ -377,7 +379,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             </div>
 
             {/* Admin Panel Shortcut (RBAC Role === admin) */}
-            {currentUser?.role === 'admin' && (
+            {!isAuthLoading && currentUser?.role === 'admin' && (
               <button
                 type="button"
                 onClick={() => onSwitchTab('admin')}
@@ -393,12 +395,27 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               </button>
             )}
 
-            {/* User Account Control (Single-Line) */}
-            {currentUser ? (
+            {/* User Account Control (Single-Line, Zero Auth Flicker) */}
+            {isAuthLoading ? (
+              <div
+                role="status"
+                aria-live="polite"
+                aria-busy="true"
+                aria-label="Memeriksa status sesi pengguna"
+                className="px-2 py-1 rounded-xl flex items-center gap-1.5 shrink-0 h-9 sm:w-[116px] justify-center sm:justify-start"
+                style={{
+                  background: 'var(--surface-strong)',
+                  border: '1px solid var(--border-control)',
+                }}
+              >
+                <span className="w-6 h-6 rounded-lg auth-skeleton shrink-0" />
+                <span className="hidden sm:block h-3 w-16 rounded-md auth-skeleton" />
+              </div>
+            ) : currentUser ? (
               <button
                 type="button"
                 onClick={() => onSwitchTab('akun')}
-                className="px-2 py-1 rounded-xl text-[11px] font-extrabold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+                className="px-2 py-1 rounded-xl text-[11px] font-extrabold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap h-9"
                 style={
                   activeTab === 'akun'
                     ? {
@@ -435,7 +452,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenAuthModal('login')}
-                className="btn-cta min-h-0 px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                className="btn-cta min-h-0 h-9 px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap shrink-0"
               >
                 Masuk / Daftar
               </button>

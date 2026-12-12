@@ -8,6 +8,7 @@ import { calculateEligibility, formatDateID, getNextEligibleDate } from '../util
 
 interface UserPanelViewProps {
   user: AuthUser | null;
+  isAuthLoading?: boolean;
   donors: Donor[];
   bookings: BookingTicket[];
   onOpenAuthModal: (mode: 'login' | 'register') => void;
@@ -27,6 +28,7 @@ const PROVIDER_LABELS: Record<AuthUser['provider'], string> = {
 
 export const UserPanelView: React.FC<UserPanelViewProps> = ({
   user,
+  isAuthLoading = false,
   donors,
   bookings,
   onOpenAuthModal,
@@ -147,6 +149,59 @@ export const UserPanelView: React.FC<UserPanelViewProps> = ({
     const validIds = new Set(mySubmittedDonors.map((d) => d.id));
     setSelectedDonorIds((prev) => prev.filter((id) => validIds.has(id)));
   }, [mySubmittedDonors]);
+
+  if (isAuthLoading) {
+    return (
+      <section
+        className="space-y-4 sm:space-y-5"
+        role="status"
+        aria-busy="true"
+        aria-label="Memuat panel akun pengguna"
+      >
+        <div className="surface-card rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl auth-skeleton shrink-0" />
+            <div className="space-y-2.5">
+              <div className="h-5 w-44 sm:w-56 rounded-lg auth-skeleton" />
+              <div className="h-3.5 w-36 sm:w-48 rounded-md auth-skeleton" />
+              <div className="flex items-center gap-2 pt-0.5">
+                <div className="h-5 w-20 rounded-full auth-skeleton" />
+                <div className="h-5 w-24 rounded-full auth-skeleton" />
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="h-10 w-28 rounded-xl auth-skeleton" />
+            <div className="h-10 w-24 rounded-xl auth-skeleton" />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+          <div className="lg:col-span-7 surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="h-5 w-48 rounded-lg auth-skeleton" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="h-11 rounded-xl auth-skeleton" />
+              <div className="h-11 rounded-xl auth-skeleton" />
+              <div className="h-11 rounded-xl auth-skeleton" />
+              <div className="h-11 rounded-xl auth-skeleton" />
+            </div>
+            <div className="h-24 rounded-2xl auth-skeleton" />
+            <div className="flex justify-end">
+              <div className="h-11 w-44 rounded-xl auth-skeleton" />
+            </div>
+          </div>
+          <div className="lg:col-span-5 surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="h-5 w-40 rounded-lg auth-skeleton" />
+            <div className="h-36 rounded-2xl auth-skeleton" />
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="h-10 rounded-xl auth-skeleton" />
+              <div className="h-10 rounded-xl auth-skeleton" />
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   if (!user) {
     return (

@@ -151,6 +151,7 @@ export default function App() {
 
   // Auth state (server-backed HttpOnly cookie session)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [authConfig, setAuthConfig] = useState<AuthConfig>(DEFAULT_AUTH_CONFIG);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
@@ -246,11 +247,16 @@ export default function App() {
   const refreshAuthStatus = useCallback(async () => {
     try {
       const resp = await fetch('/api/auth/status', { credentials: 'include' });
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        setCurrentUser(null);
+        return;
+      }
       const data = (await resp.json()) as { authenticated?: boolean; user?: AuthUser | null };
       setCurrentUser(data.authenticated && data.user ? data.user : null);
     } catch {
       setCurrentUser(null);
+    } finally {
+      setIsAuthLoading(false);
     }
   }, []);
 
@@ -1076,6 +1082,7 @@ export default function App() {
         openRequestCount={openRequestCount}
         unreadChatCount={directChat.unreadTotal}
         currentUser={currentUser}
+        isAuthLoading={isAuthLoading}
         onOpenAuthModal={openAuthModal}
       />
 
@@ -1110,6 +1117,7 @@ export default function App() {
         {activeTab === 'daftar' && (
           <DaftarView
             currentUser={currentUser}
+            isAuthLoading={isAuthLoading}
             donors={donors}
             onRegisterDonor={handleRegisterDonor}
             onBulkRegisterDonors={handleBulkRegisterDonors}
@@ -1137,6 +1145,7 @@ export default function App() {
         {activeTab === 'request' && (
           <RequestView
             currentUser={currentUser}
+            isAuthLoading={isAuthLoading}
             onOpenAuthModal={openAuthModal}
             onShowToast={showToast}
             onCreateRequest={handleCreateRequest}
@@ -1166,6 +1175,7 @@ export default function App() {
         {activeTab === 'obrolan' && (
           <ChatView
             currentUser={currentUser}
+            isAuthLoading={isAuthLoading}
             donors={donors}
             conversations={directChat.conversations}
             activeConversationId={directChat.activeConversationId}
@@ -1227,6 +1237,7 @@ export default function App() {
         {activeTab === 'donasi' && (
           <DonasiView
             currentUser={currentUser}
+            isAuthLoading={isAuthLoading}
             donationSettings={donationSettings}
             onCopyText={copyText}
             onOpenAuthModal={openAuthModal}
@@ -1238,6 +1249,7 @@ export default function App() {
         {activeTab === 'akun' && (
           <UserPanelView
             user={currentUser}
+            isAuthLoading={isAuthLoading}
             donors={donors}
             bookings={bookings}
             onOpenAuthModal={openAuthModal}
@@ -1263,6 +1275,7 @@ export default function App() {
         {activeTab === 'admin' && (
           <AdminPanelView
             currentUser={currentUser}
+            isAuthLoading={isAuthLoading}
             authConfig={authConfig}
             requests={requests}
             events={events}
@@ -1296,6 +1309,7 @@ export default function App() {
           const pendingClaim = claimAuthDonor;
           setClaimAuthDonor(null);
           setCurrentUser(user);
+          setIsAuthLoading(false);
           void refreshAuthConfig();
 
           if (pendingClaim) {

@@ -42,6 +42,7 @@ export type AdminSubTab = 'users' | 'moderation' | 'events' | 'donations' | 'cha
 
 interface AdminPanelViewProps {
   currentUser: AuthUser | null;
+  isAuthLoading?: boolean;
   authConfig: AuthConfig;
   requests: BloodRequest[];
   events: DonorEvent[];
@@ -61,6 +62,7 @@ interface AdminPanelViewProps {
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   currentUser,
+  isAuthLoading = false,
   authConfig,
   requests,
   events,
@@ -239,6 +241,46 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         u.role.toLowerCase().includes(q)
     );
   }, [users, searchQuery]);
+
+  if (isAuthLoading) {
+    return (
+      <section
+        className="space-y-4 sm:space-y-5"
+        role="status"
+        aria-busy="true"
+        aria-label="Memeriksa akses administrator"
+      >
+        <div className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-2">
+              <div className="h-4 w-32 rounded-full auth-skeleton" />
+              <div className="h-6 w-56 sm:w-72 rounded-lg auth-skeleton" />
+            </div>
+            <div className="h-9 w-28 rounded-xl auth-skeleton" />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {[1, 2, 3, 4, 5].map((idx) => (
+              <div key={idx} className="h-9 w-24 rounded-xl auth-skeleton" />
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {[1, 2, 3, 4].map((idx) => (
+            <div key={idx} className="surface-card rounded-2xl p-4 space-y-2.5">
+              <div className="h-3 w-20 rounded-md auth-skeleton" />
+              <div className="h-7 w-16 rounded-lg auth-skeleton" />
+            </div>
+          ))}
+        </div>
+        <div className="surface-card rounded-3xl p-5 sm:p-6 space-y-3">
+          <div className="h-5 w-44 rounded-lg auth-skeleton" />
+          <div className="h-14 rounded-2xl auth-skeleton" />
+          <div className="h-14 rounded-2xl auth-skeleton" />
+          <div className="h-14 rounded-2xl auth-skeleton" />
+        </div>
+      </section>
+    );
+  }
 
   if (!currentUser || currentUser.role !== 'admin') {
     return (

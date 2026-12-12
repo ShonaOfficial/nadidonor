@@ -61,6 +61,8 @@
   --warn-text: #b45309;
   --crit-bg: rgba(217, 28, 72, 0.14);
   --crit-text: #be123c;
+  --skeleton-base: rgba(148, 163, 184, 0.24);
+  --skeleton-highlight: rgba(255, 255, 255, 0.58);
 }
 
 :root[data-theme="glass"] {
@@ -94,6 +96,8 @@
   --warn-text: #b45309;
   --crit-bg: rgba(225, 29, 72, 0.14);
   --crit-text: #be123c;
+  --skeleton-base: rgba(148, 163, 184, 0.20);
+  --skeleton-highlight: rgba(255, 255, 255, 0.72);
 }
 
 :root[data-theme="neon"] {
@@ -127,6 +131,8 @@
   --warn-text: #fbbf24;
   --crit-bg: rgba(255, 42, 109, 0.22);
   --crit-text: #ff759f;
+  --skeleton-base: rgba(148, 163, 184, 0.14);
+  --skeleton-highlight: rgba(0, 240, 255, 0.16);
 }
 
 :root {
@@ -464,12 +470,38 @@ select option:checked {
   scrollbar-width: none;
 }
 
+@keyframes authSkeletonShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.auth-skeleton {
+  background-color: var(--skeleton-base);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--skeleton-highlight) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: authSkeletonShimmer 1.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .transform-style-3d,
   .surface-card,
   .btn-cta,
   .btn-tactile {
     transition: none;
+  }
+
+  .auth-skeleton {
+    animation: none;
+    background-image: none;
   }
 }
 

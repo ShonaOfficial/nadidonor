@@ -10,6 +10,7 @@ import { formatRupiah, sanitizeDigitsOnly } from '../utils/donation';
 
 interface DonasiViewProps {
   currentUser: AuthUser | null;
+  isAuthLoading?: boolean;
   donationSettings: DonationSettings;
   onCopyText: (text: string, title: string) => void;
   onOpenAuthModal: (mode?: 'login' | 'register') => void;
@@ -49,6 +50,7 @@ function buildWhatsappUrl(rawPhone: string): string | null {
 
 export const DonasiView: React.FC<DonasiViewProps> = ({
   currentUser,
+  isAuthLoading = false,
   donationSettings,
   onCopyText,
   onOpenAuthModal,
@@ -585,7 +587,23 @@ export const DonasiView: React.FC<DonasiViewProps> = ({
                   </p>
                 </div>
 
-                {donationSettings.requireLoginToComment && !currentUser ? (
+                {donationSettings.requireLoginToComment && isAuthLoading ? (
+                  <div
+                    role="status"
+                    aria-busy="true"
+                    aria-label="Memeriksa sesi komentar donasi"
+                    className="surface-inset rounded-2xl p-5 space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="h-11 rounded-xl auth-skeleton" />
+                      <div className="h-11 rounded-xl auth-skeleton" />
+                    </div>
+                    <div className="h-20 rounded-xl auth-skeleton" />
+                    <div className="flex justify-end">
+                      <div className="h-10 w-36 rounded-xl auth-skeleton" />
+                    </div>
+                  </div>
+                ) : donationSettings.requireLoginToComment && !currentUser ? (
                   <div className="surface-inset rounded-2xl p-5 text-center space-y-3">
                     <p className="text-xs sm:text-sm font-bold" style={{ color: 'var(--text-secondary)' }}>
                       Masuk terlebih dahulu untuk menuliskan komentar atau dukungan pada halaman donasi.

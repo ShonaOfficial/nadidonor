@@ -29,6 +29,7 @@ import {
 
 interface ChatViewProps {
   currentUser: AuthUser | null;
+  isAuthLoading?: boolean;
   donors: Donor[];
   conversations: ChatConversation[];
   activeConversationId: string | null;
@@ -123,6 +124,7 @@ function formatChatDateShort(iso: string): string {
 
 export const ChatView: React.FC<ChatViewProps> = ({
   currentUser,
+  isAuthLoading = false,
   donors,
   conversations,
   activeConversationId,
@@ -478,6 +480,65 @@ export const ChatView: React.FC<ChatViewProps> = ({
       onSendTyping(activeConv.id);
     }
   };
+
+  if (isAuthLoading) {
+    return (
+      <section
+        className="space-y-4"
+        role="status"
+        aria-busy="true"
+        aria-label="Memuat obrolan langsung"
+      >
+        <div className="surface-card rounded-3xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[520px]">
+          <aside
+            className="lg:col-span-4 border-b lg:border-b-0 lg:border-r p-4 space-y-3.5"
+            style={{ borderColor: 'var(--border-control)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="h-5 w-32 rounded-lg auth-skeleton" />
+              <div className="h-8 w-8 rounded-xl auth-skeleton" />
+            </div>
+            <div className="h-10 w-full rounded-xl auth-skeleton" />
+            <div className="space-y-2.5 pt-1">
+              {[1, 2, 3, 4].map((idx) => (
+                <div key={idx} className="surface-inset rounded-2xl p-3 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl auth-skeleton shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-3.5 w-28 rounded-md auth-skeleton" />
+                    <div className="h-3 w-40 rounded-md auth-skeleton" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </aside>
+          <div className="lg:col-span-8 p-4 sm:p-5 flex flex-col justify-between gap-4">
+            <div
+              className="flex items-center justify-between pb-3.5 border-b"
+              style={{ borderColor: 'var(--border-control)' }}
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl auth-skeleton" />
+                <div className="space-y-2">
+                  <div className="h-4 w-36 rounded-md auth-skeleton" />
+                  <div className="h-3 w-24 rounded-md auth-skeleton" />
+                </div>
+              </div>
+              <div className="h-8 w-24 rounded-xl auth-skeleton" />
+            </div>
+            <div className="flex-1 space-y-3 py-2">
+              <div className="h-14 w-3/5 rounded-2xl auth-skeleton" />
+              <div className="h-12 w-2/5 rounded-2xl auth-skeleton ml-auto" />
+              <div className="h-16 w-1/2 rounded-2xl auth-skeleton" />
+            </div>
+            <div className="flex items-center gap-2 pt-2">
+              <div className="h-11 flex-1 rounded-2xl auth-skeleton" />
+              <div className="h-11 w-24 rounded-2xl auth-skeleton" />
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   if (!currentUser) {
     return (

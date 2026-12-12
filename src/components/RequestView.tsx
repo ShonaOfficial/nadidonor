@@ -12,6 +12,7 @@ import { uploadMediaToServer } from '../utils/mediaUpload';
 
 interface RequestViewProps {
   currentUser: AuthUser | null;
+  isAuthLoading?: boolean;
   onOpenAuthModal: (mode?: 'login' | 'register') => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
   onCreateRequest: (req: Omit<BloodRequest, 'id' | 'bagsFulfilled' | 'timeLabel' | 'pledges'>) => void;
@@ -25,6 +26,7 @@ const HOSPITAL_PRESETS = [
 
 export const RequestView: React.FC<RequestViewProps> = ({
   currentUser,
+  isAuthLoading = false,
   onOpenAuthModal,
   onShowToast,
   onCreateRequest,
@@ -406,7 +408,14 @@ export const RequestView: React.FC<RequestViewProps> = ({
               </div>
             </div>
 
-            {currentUser ? (
+            {isAuthLoading ? (
+              <div
+                role="status"
+                aria-busy="true"
+                aria-label="Memeriksa sesi unggah lampiran"
+                className="h-9 w-40 rounded-xl auth-skeleton shrink-0"
+              />
+            ) : currentUser ? (
               <div className="flex items-center gap-2 shrink-0">
                 <input
                   ref={fileRef}
