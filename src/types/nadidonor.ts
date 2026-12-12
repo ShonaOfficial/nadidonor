@@ -36,6 +36,7 @@ export interface AuthConfig {
   turnstileSiteKey: string;
   turnstileEnforced: boolean;
   hasAdmin: boolean;
+  inboundVerifyEmail?: string;
 }
 
 export interface MediaAssetSummary {
@@ -202,6 +203,7 @@ export interface SiteSettings {
   adsensePlacements?: Partial<AdsensePlacementConfig>;
   adsenseSlots?: Partial<AdsenseSlotsConfig>;
   adsTxtContent?: string;
+  inboundVerifyEmail?: string;
   showStockMonitor?: boolean;
   updatedAt?: string;
 }

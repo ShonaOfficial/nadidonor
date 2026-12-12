@@ -2873,6 +2873,93 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </button>
             </div>
           </section>
+
+          {/* Inbound ("Reverse") Email Verification Configuration */}
+          <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="fluid-h2 font-extrabold">
+                  Verifikasi Email Arah Balik (Gratis Tanpa OTP)
+                </h2>
+                <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+                  Digunakan untuk pendaftaran akun baru dan fitur Lupa Kata Sandi. Pengguna mengirim 1 email singkat ke alamat di bawah, lalu Cloudflare Email Worker memverifikasi otomatis di D1 tanpa biaya SMTP/OTP.
+                </p>
+              </div>
+              <span className="pill-ok px-2.5 py-0.5 rounded-full text-[10px] font-extrabold">
+                Cloudflare Email Worker Siap
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <label className="text-xs font-bold block" style={{ color: 'var(--text-secondary)' }}>
+                  Alamat Email Penerima Verifikasi
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={siteForm.inboundVerifyEmail || ''}
+                    onChange={(e) =>
+                      setSiteForm((prev) => ({
+                        ...prev,
+                        inboundVerifyEmail: e.target.value.trim().toLowerCase(),
+                      }))
+                    }
+                    placeholder="verifikasi@nadidonor.my.id"
+                    className="field-control flex-1 rounded-xl px-3.5 py-2 text-xs font-mono font-bold"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCopyText(
+                        siteForm.inboundVerifyEmail || 'verifikasi@nadidonor.my.id',
+                        'Alamat Email Verifikasi Disalin'
+                      )
+                    }
+                    className="btn-tactile min-h-0 px-3 py-2 rounded-xl text-xs font-extrabold shrink-0"
+                  >
+                    Salin
+                  </button>
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Bawaan: <code>verifikasi@nadidonor.my.id</code>. Alamat ini langsung muncul pada tombol Gmail Web, Outlook Web, Yahoo Mail, Aplikasi Email HP, dan QR Code verifikasi.
+                </p>
+              </div>
+
+              <div className="surface-inset rounded-2xl p-3.5 space-y-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                <p className="font-extrabold text-xs" style={{ color: 'var(--text-primary)' }}>
+                  Cara Aktifkan di Dashboard Cloudflare (Gratis):
+                </p>
+                <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                  <li>
+                    Buka domain Anda di Cloudflare → menu <strong>Email</strong> → <strong>Email Routing</strong> → klik <strong>Enable Email Routing</strong> (MX otomatis terpasang).
+                  </li>
+                  <li>
+                    Buka tab <strong>Routing rules</strong> → <strong>Custom addresses</strong> → klik <strong>Create address</strong>.
+                  </li>
+                  <li>
+                    Isi alamat <code>{siteForm.inboundVerifyEmail || 'verifikasi@nadidonor.my.id'}</code> → Action pilih <strong>Send to a Worker</strong> → pilih Worker <code>nadidonor</code> → <strong>Save</strong>.
+                  </li>
+                </ol>
+              </div>
+            </div>
+
+            <div
+              className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t"
+              style={{ borderColor: 'var(--border-control)' }}
+            >
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Mendukung PC (Gmail/Outlook/Yahoo Web + Scan QR HP) dan HP (aplikasi email bawaan).
+              </span>
+              <button
+                type="submit"
+                disabled={savingSeo}
+                className="btn-cta px-5 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+              >
+                {savingSeo ? 'Menyimpan...' : 'Simpan Pengaturan Email Verifikasi'}
+              </button>
+            </div>
+          </section>
         </form>
       )}
 

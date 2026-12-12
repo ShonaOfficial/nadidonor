@@ -95,6 +95,19 @@ import {
   sanitizeAdsTxtContent,
   syncAdsTxtWithPublisherId,
 } from './src/utils/adsense.ts';
+import {
+  EMAIL_CHALLENGE_COOKIE_NAME,
+  EMAIL_CHALLENGE_TTL_MS,
+  extractBareEmailAddress,
+  extractEmailVerificationCodes,
+  generateChallengeId,
+  generateEmailVerificationCode,
+  normalizeVerifyEmail,
+  pruneEmailChallenges,
+  resolveInboundVerifyEmail,
+  type EmailChallengePurpose,
+  type EmailVerificationChallenge,
+} from './src/utils/inboundEmailVerify.ts';
 
 dotenv.config();
 
@@ -486,6 +499,18 @@ function validateAndMergeSiteSettings(
   if (next.adsenseEnabled && !next.adsensePublisherId) {
     return { error: 'Masukkan Publisher ID AdSense (ca-pub-...) sebelum mengaktifkan Google AdSense.' };
   }
+  if (input.inboundVerifyEmail !== undefined) {
+    const raw = typeof input.inboundVerifyEmail === 'string' ? input.inboundVerifyEmail.trim().toLowerCase() : '';
+    if (raw) {
+      const normalized = normalizeVerifyEmail(raw);
+      if (!normalized) {
+        return { error: 'Format alamat email verifikasi masuk tidak valid (contoh: verifikasi@nadidonor.my.id).' };
+      }
+      next.inboundVerifyEmail = normalized;
+    } else {
+      next.inboundVerifyEmail = '';
+    }
+  }
   if (input.showStockMonitor !== undefined) {
     next.showStockMonitor = Boolean(input.showStockMonitor);
   }
@@ -533,6 +558,11 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/auth/config', (_req, res) => {
   const store = loadStore();
+  const inboundVerifyEmail = resolveInboundVerifyEmail(
+    store.siteSettings?.inboundVerifyEmail,
+    process.env['INBOUND_VERIFY_EMAIL'],
+    store.siteSettings?.canonicalUrl
+  );
   res.json({
     googleConfigured: Boolean(process.env['GOOGLE_CLIENT_ID'] && process.env['GOOGLE_CLIENT_SECRET']),
     d1Configured: isD1Configured(),
@@ -540,6 +570,7 @@ app.get('/api/auth/config', (_req, res) => {
     turnstileSiteKey: process.env['VITE_CLOUDFLARE_TURNSTILE_SITE_KEY'] || '',
     turnstileEnforced: Boolean(process.env['CLOUDFLARE_TURNSTILE_SECRET_KEY']),
     hasAdmin: store.users.some((u) => u.role === 'admin'),
+    inboundVerifyEmail,
   });
 });
 
@@ -756,7 +787,7 @@ app.get(['/auth/callback/google', '/auth/callback/google/'], async (req, res) =>
   }
 });
 
-// Register with Email + Password (REQUIRES verified Google account link)
+// Register with Email + Password (supports verified Google account link OR verified Inbound Email challenge)
 app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
   const body = req.body as {
     name?: unknown;
@@ -773,23 +804,50 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
 
   const intentToken = req.cookies?.[GOOGLE_INTENT_COOKIE_NAME] as string | undefined;
   const googleIntent = consumeGoogleIntent(intentToken, 'link_register');
-  res.clearCookie(GOOGLE_INTENT_COOKIE_NAME, getCookieStateOptions('/api/auth'));
+  if (intentToken) {
+    res.clearCookie(GOOGLE_INTENT_COOKIE_NAME, getCookieStateOptions('/api/auth'));
+  }
 
+  const store = loadStore();
+  let verifiedEmailChallenge: EmailVerificationChallenge | null = null;
   if (!googleIntent) {
+    const challengeCookieId = req.cookies?.[EMAIL_CHALLENGE_COOKIE_NAME] as string | undefined;
+    const activeChallenges = pruneEmailChallenges(store.emailChallenges || []);
+    const nowMs = Date.now();
+    const matched = challengeCookieId
+      ? activeChallenges.find(
+          (c) =>
+            c.id === challengeCookieId &&
+            c.purpose === 'register' &&
+            c.status === 'verified' &&
+            Date.parse(c.expiresAt) > nowMs
+        )
+      : undefined;
+    if (matched) {
+      verifiedEmailChallenge = matched;
+    }
+  }
+
+  if (!googleIntent && !verifiedEmailChallenge) {
     res.status(400).json({
-      error: 'Wajib menautkan & memverifikasi akun Google terlebih dahulu sebelum mendaftar dengan kata sandi.',
+      error:
+        'Wajib memverifikasi email melalui akun Google atau verifikasi kirim email arah balik terlebih dahulu.',
     });
     return;
   }
 
-  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : googleIntent.name;
-  const email = googleIntent.email.trim().toLowerCase();
+  const verifiedEmail = (googleIntent?.email || verifiedEmailChallenge?.email || '').trim().toLowerCase();
+  const name =
+    typeof body.name === 'string' && body.name.trim()
+      ? body.name.trim()
+      : (googleIntent?.name || '').trim();
+  const email = verifiedEmail;
   const password = typeof body.password === 'string' ? body.password : '';
   const turnstileToken = typeof body.turnstileToken === 'string' ? body.turnstileToken : undefined;
 
   if (typeof body.email === 'string' && body.email.trim() && body.email.trim().toLowerCase() !== email) {
     res.status(400).json({
-      error: 'Alamat email harus sama persis dengan akun Google yang ditautkan.',
+      error: 'Alamat email harus sama persis dengan email yang sudah diverifikasi.',
     });
     return;
   }
@@ -813,10 +871,17 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
     return;
   }
 
-  const store = loadStore();
   if (store.users.some((u) => u.email.toLowerCase() === email)) {
     res.status(409).json({ error: 'Email tersebut sudah terdaftar. Silakan masuk.' });
     return;
+  }
+
+  // Consume email verification challenge single-use atomically
+  if (verifiedEmailChallenge) {
+    store.emailChallenges = pruneEmailChallenges(store.emailChallenges || []).filter(
+      (c) => c.id !== verifiedEmailChallenge!.id
+    );
+    res.clearCookie(EMAIL_CHALLENGE_COOKIE_NAME, getCookieStateOptions('/api/auth'));
   }
 
   const now = new Date().toISOString();
@@ -833,11 +898,11 @@ app.post('/api/auth/register', requireOriginForMutation, async (req, res) => {
     id: `USR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
     name,
     email,
-    avatarUrl: googleIntent.avatarUrl || '',
+    avatarUrl: googleIntent?.avatarUrl || '',
     role: shouldBeAdminByEnv || isFirstUser ? 'admin' : 'user',
     status: 'active',
     provider: 'email',
-    googleLinked: true,
+    googleLinked: Boolean(googleIntent),
     passwordHash: hashPassword(password),
     bloodType,
     city: typeof body.city === 'string' && body.city.trim() ? body.city.trim().slice(0, 80) : 'Kab. Landak',
@@ -965,6 +1030,263 @@ app.post('/api/auth/reset-password-google', requireOriginForMutation, async (req
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
   res.json({ user: toPublicUser(user) });
+});
+
+// Start an Inbound ("Reverse") Email Verification Challenge (zero-cost OTP alternative)
+app.post('/api/auth/email-challenge/start', requireOriginForMutation, (req, res) => {
+  const body = req.body as { email?: unknown; purpose?: unknown };
+  const email = normalizeVerifyEmail(body.email);
+  const purpose: EmailChallengePurpose =
+    body.purpose === 'reset_password' ? 'reset_password' : 'register';
+
+  if (!email) {
+    res.status(400).json({ error: 'Masukkan alamat email yang valid.' });
+    return;
+  }
+
+  const store = loadStore();
+  const existingUser = store.users.find((u) => u.email.toLowerCase() === email);
+
+  if (purpose === 'register' && existingUser) {
+    res.status(409).json({
+      error: 'Email tersebut sudah terdaftar. Silakan masuk atau gunakan Lupa Kata Sandi.',
+    });
+    return;
+  }
+
+  if (purpose === 'reset_password') {
+    if (!existingUser) {
+      res.status(404).json({ error: 'Email tersebut belum terdaftar di NadiDonor.' });
+      return;
+    }
+    if (existingUser.status === 'suspended') {
+      res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh Admin.' });
+      return;
+    }
+  }
+
+  const nowMs = Date.now();
+  const activeChallenges = pruneEmailChallenges(store.emailChallenges || [], nowMs).filter(
+    (c) => !(c.email === email && c.purpose === purpose && c.status === 'pending')
+  );
+
+  const challenge: EmailVerificationChallenge = {
+    id: generateChallengeId(),
+    code: generateEmailVerificationCode(),
+    email,
+    purpose,
+    status: 'pending',
+    createdAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + EMAIL_CHALLENGE_TTL_MS).toISOString(),
+  };
+
+  store.emailChallenges = [challenge, ...activeChallenges].slice(0, 150);
+  saveStore(store);
+
+  const recipientEmail = resolveInboundVerifyEmail(
+    store.siteSettings?.inboundVerifyEmail,
+    process.env.INBOUND_VERIFY_EMAIL,
+    store.siteSettings?.canonicalUrl
+  );
+
+  res.cookie(EMAIL_CHALLENGE_COOKIE_NAME, challenge.id, {
+    ...BASE_COOKIE_OPTIONS,
+    path: '/api/auth',
+    maxAge: EMAIL_CHALLENGE_TTL_MS,
+  });
+
+  res.status(201).json({
+    challengeId: challenge.id,
+    code: challenge.code,
+    email: challenge.email,
+    purpose: challenge.purpose,
+    recipientEmail,
+    expiresAt: challenge.expiresAt,
+  });
+});
+
+// Poll Inbound Email Verification Challenge status (bound to HttpOnly challenge cookie)
+app.get('/api/auth/email-challenge/status', (req, res) => {
+  const cookieId = req.cookies?.[EMAIL_CHALLENGE_COOKIE_NAME] as string | undefined;
+  const queryId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+
+  if (!cookieId || (queryId && queryId !== cookieId)) {
+    res.json({ status: 'expired' });
+    return;
+  }
+
+  const store = loadStore();
+  const nowMs = Date.now();
+  const activeChallenges = pruneEmailChallenges(store.emailChallenges || [], nowMs);
+  const challenge = activeChallenges.find((c) => c.id === cookieId);
+
+  if (!challenge || Date.parse(challenge.expiresAt) <= nowMs) {
+    res.json({ status: 'expired' });
+    return;
+  }
+
+  res.json({
+    status: challenge.status,
+    email: challenge.email,
+    purpose: challenge.purpose,
+    expiresAt: challenge.expiresAt,
+    verifiedAt: challenge.verifiedAt || null,
+  });
+});
+
+// Reset Password after verifying email ownership via Inbound ("Reverse") Email
+app.post('/api/auth/reset-password-email', requireOriginForMutation, async (req, res) => {
+  const body = req.body as { newPassword?: unknown; turnstileToken?: unknown };
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+  const turnstileToken = typeof body.turnstileToken === 'string' ? body.turnstileToken : undefined;
+
+  const challengeCookieId = req.cookies?.[EMAIL_CHALLENGE_COOKIE_NAME] as string | undefined;
+  if (!challengeCookieId) {
+    res.status(401).json({
+      error: 'Sesi verifikasi email tidak ditemukan atau kedaluwarsa. Silakan ulangi verifikasi email.',
+    });
+    return;
+  }
+
+  if (newPassword.length < 6 || newPassword.length > 128) {
+    res.status(400).json({ error: 'Kata sandi baru minimal 6 karakter.' });
+    return;
+  }
+
+  const turnstileOk = await verifyTurnstileToken(turnstileToken, req.ip);
+  if (!turnstileOk) {
+    res.status(400).json({ error: 'Verifikasi keamanan gagal atau belum diselesaikan.' });
+    return;
+  }
+
+  const store = loadStore();
+  const nowMs = Date.now();
+  const activeChallenges = pruneEmailChallenges(store.emailChallenges || [], nowMs);
+  const matched = activeChallenges.find(
+    (c) =>
+      c.id === challengeCookieId &&
+      c.purpose === 'reset_password' &&
+      c.status === 'verified' &&
+      Date.parse(c.expiresAt) > nowMs
+  );
+
+  if (!matched) {
+    res.clearCookie(EMAIL_CHALLENGE_COOKIE_NAME, getCookieStateOptions('/api/auth'));
+    res.status(401).json({
+      error: 'Verifikasi email belum diterima atau sudah kedaluwarsa. Silakan kirim ulang email verifikasi.',
+    });
+    return;
+  }
+
+  // Atomically consume single-use challenge
+  store.emailChallenges = activeChallenges.filter((c) => c.id !== matched.id);
+  res.clearCookie(EMAIL_CHALLENGE_COOKIE_NAME, getCookieStateOptions('/api/auth'));
+
+  const user = store.users.find((u) => u.email.toLowerCase() === matched.email.toLowerCase());
+  if (!user) {
+    saveStore(store);
+    res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+    return;
+  }
+  if (user.status === 'suspended') {
+    saveStore(store);
+    res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh Admin.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  user.passwordHash = hashPassword(newPassword);
+  user.updatedAt = now;
+  user.lastLoginAt = now;
+
+  appendAuditLog(
+    store,
+    user.id,
+    user.name,
+    'PASSWORD_RESET_EMAIL',
+    `Reset kata sandi melalui verifikasi email arah balik (${user.email})`
+  );
+  saveStore(store);
+
+  const sessionId = saveSession(user.id, 'email');
+  res.cookie(SESSION_COOKIE_NAME, sessionId, {
+    ...BASE_COOKIE_OPTIONS,
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+  res.json({ user: toPublicUser(user) });
+});
+
+// Optional authenticated webhook for forwarding inbound emails from external Email Workers
+app.post('/api/webhooks/inbound-email', (req, res) => {
+  const configuredSecret = (process.env.INBOUND_EMAIL_WEBHOOK_SECRET || '').trim();
+  if (!configuredSecret) {
+    res.status(503).json({ error: 'Webhook email belum dikonfigurasi.' });
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || '');
+  const providedSecret = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const expectedBuf = Buffer.from(configuredSecret, 'utf8');
+  const providedBuf = Buffer.from(providedSecret, 'utf8');
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, providedBuf)
+  ) {
+    res.status(401).json({ error: 'Token webhook tidak valid.' });
+    return;
+  }
+
+  const body = req.body as { from?: unknown; subject?: unknown; text?: unknown; html?: unknown };
+  const senderEmail = extractBareEmailAddress(typeof body.from === 'string' ? body.from : '');
+  if (!senderEmail) {
+    res.status(400).json({ error: 'Alamat pengirim tidak valid.' });
+    return;
+  }
+
+  const combinedText = [
+    typeof body.subject === 'string' ? body.subject : '',
+    typeof body.text === 'string' ? body.text : '',
+    typeof body.html === 'string' ? body.html : '',
+  ]
+    .join('\n')
+    .slice(0, 65536)
+    .replace(/=\r?\n/g, '');
+
+  const codes = extractEmailVerificationCodes(combinedText);
+  if (codes.length === 0) {
+    res.json({ ok: true, matched: false });
+    return;
+  }
+
+  const store = loadStore();
+  const nowMs = Date.now();
+  const activeChallenges = pruneEmailChallenges(store.emailChallenges || [], nowMs);
+  const target = activeChallenges.find(
+    (c) =>
+      c.status === 'pending' &&
+      c.email === senderEmail &&
+      codes.includes(c.code) &&
+      Date.parse(c.expiresAt) > nowMs
+  );
+
+  if (!target) {
+    res.json({ ok: true, matched: false });
+    return;
+  }
+
+  target.status = 'verified';
+  target.verifiedAt = new Date(nowMs).toISOString();
+  store.emailChallenges = activeChallenges;
+  appendAuditLog(
+    store,
+    'system',
+    'Email Routing',
+    'EMAIL_INBOUND_VERIFIED',
+    `Verifikasi email arah balik diterima dari ${senderEmail} (${target.purpose})`
+  );
+  saveStore(store);
+
+  res.json({ ok: true, matched: true });
 });
 
 // Login with Email + Password

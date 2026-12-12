@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import {
+  handleInboundVerificationEmail,
   onRequest,
   runScheduledChatCleanup,
+  type InboundEmailMessage,
   type PagesEnv,
 } from './functions/[[path]]';
 
@@ -65,5 +67,8 @@ export default {
   fetch: app.fetch,
   async scheduled(_event: unknown, env: PagesEnv): Promise<void> {
     await runScheduledChatCleanup(env);
+  },
+  async email(message: InboundEmailMessage, env: PagesEnv): Promise<void> {
+    await handleInboundVerificationEmail(message, env);
   },
 };

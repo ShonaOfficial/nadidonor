@@ -1425,7 +1425,10 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         initialMode={authModalMode}
-        authConfig={authConfig}
+        authConfig={{
+          ...authConfig,
+          inboundVerifyEmail: siteSettings.inboundVerifyEmail || authConfig.inboundVerifyEmail,
+        }}
         claimDonor={claimAuthDonor}
         onClose={() => {
           setAuthModalOpen(false);

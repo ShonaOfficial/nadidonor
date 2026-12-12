@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BLOOD_TYPES } from '../constants/nadidonor';
 import type { AuthConfig, AuthUser, BloodType, Donor } from '../types/nadidonor';
+import { InboundEmailVerifyBox } from './InboundEmailVerifyBox';
 
 declare global {
   interface Window {
@@ -59,7 +60,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
 
   const [linkedGoogleEmail, setLinkedGoogleEmail] = useState('');
+  const [verifiedInboundEmail, setVerifiedInboundEmail] = useState('');
+  const [registerVerifyMethod, setRegisterVerifyMethod] = useState<'inbound_email' | 'google'>(
+    'inbound_email'
+  );
+
   const [resetGoogleEmail, setResetGoogleEmail] = useState('');
+  const [resetInboundEmail, setResetInboundEmail] = useState('');
+  const [resetVerifyMethod, setResetVerifyMethod] = useState<'inbound_email' | 'google'>(
+    'inbound_email'
+  );
 
   const turnstileRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | undefined>(undefined);
@@ -188,6 +198,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setGoogleLoading(false);
         const verifiedEmail = payload.email || '';
         setLinkedGoogleEmail(verifiedEmail);
+        setVerifiedInboundEmail('');
+        setRegisterVerifyMethod('google');
         setEmail(verifiedEmail);
         if (payload.name && !name.trim()) {
           setName(payload.name);
@@ -199,6 +211,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setGoogleLoading(false);
         const verifiedEmail = payload.email || '';
         setResetGoogleEmail(verifiedEmail);
+        setResetInboundEmail('');
+        setResetVerifyMethod('google');
         setErrorMsg('');
         onShowToast('Email Terverifikasi', `Silakan masukkan kata sandi baru untuk ${verifiedEmail}.`);
       } else if (payload.type === 'OAUTH_AUTH_ERROR') {
@@ -281,12 +295,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const activeVerifiedRegisterEmail =
+    registerVerifyMethod === 'google' ? linkedGoogleEmail : verifiedInboundEmail;
+  const activeVerifiedResetEmail =
+    resetVerifyMethod === 'google' ? resetGoogleEmail : resetInboundEmail;
+
   const handleSubmitEmailForm = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
-    if (mode === 'register' && !linkedGoogleEmail) {
-      setErrorMsg('Silakan tautkan akun Google terlebih dahulu sebelum mendaftar dengan kata sandi.');
+    const registerEmailToUse = linkedGoogleEmail || verifiedInboundEmail;
+    if (mode === 'register' && !registerEmailToUse) {
+      setErrorMsg(
+        'Silakan verifikasi email Anda terlebih dahulu (via Kirim Email Arah Balik atau akun Google).'
+      );
       return;
     }
 
@@ -302,7 +324,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         mode === 'register'
           ? {
               name,
-              email: linkedGoogleEmail,
+              email: registerEmailToUse,
               password,
               bloodType,
               city,
@@ -338,6 +360,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       if (mode === 'register') {
         setLinkedGoogleEmail('');
+        setVerifiedInboundEmail('');
       }
       onShowToast(
         data.claimedDonor
@@ -362,8 +385,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
-    if (!resetGoogleEmail) {
-      setErrorMsg('Silakan masuk & verifikasi email Google Anda terlebih dahulu.');
+    const isResetViaGoogle = Boolean(resetGoogleEmail);
+    const isResetViaInboundEmail = Boolean(resetInboundEmail);
+
+    if (!isResetViaGoogle && !isResetViaInboundEmail) {
+      setErrorMsg('Silakan verifikasi kepemilikan email Anda terlebih dahulu.');
       return;
     }
     if (password.length < 6) {
@@ -381,7 +407,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setSubmitting(true);
     try {
-      const resp = await fetch('/api/auth/reset-password-google', {
+      const endpoint = isResetViaGoogle
+        ? '/api/auth/reset-password-google'
+        : '/api/auth/reset-password-email';
+      const resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -395,6 +424,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
 
       setResetGoogleEmail('');
+      setResetInboundEmail('');
       setPassword('');
       setConfirmPassword('');
       onShowToast(
@@ -424,7 +454,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 ? 'Masuk ke Akun Anda'
                 : mode === 'register'
                   ? 'Daftar Akun Pendonor Baru'
-                  : 'Reset Kata Sandi via Google'}
+                  : 'Reset Kata Sandi Akun'}
             </h3>
           </div>
           <button
@@ -499,34 +529,92 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         {mode === 'reset' ? (
           <div className="space-y-3.5">
-            <div className="surface-inset rounded-2xl p-3.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              Masuk ke akun Google yang terdaftar di NadiDonor untuk verifikasi otomatis, lalu langsung masukkan kata sandi baru Anda.
-            </div>
+            {!activeVerifiedResetEmail && (
+              <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetVerifyMethod('inbound_email');
+                    setErrorMsg('');
+                  }}
+                  className="py-2 px-2 rounded-xl text-[11px] font-extrabold transition"
+                  style={
+                    resetVerifyMethod === 'inbound_email'
+                      ? { background: 'var(--surface-strong)', color: 'var(--accent)', boxShadow: 'var(--shadow-outset)' }
+                      : { background: 'transparent', color: 'var(--text-secondary)' }
+                  }
+                >
+                  Kirim Email Arah Balik
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetVerifyMethod('google');
+                    setErrorMsg('');
+                  }}
+                  className="py-2 px-2 rounded-xl text-[11px] font-extrabold transition"
+                  style={
+                    resetVerifyMethod === 'google'
+                      ? { background: 'var(--surface-strong)', color: 'var(--accent)', boxShadow: 'var(--shadow-outset)' }
+                      : { background: 'transparent', color: 'var(--text-secondary)' }
+                  }
+                >
+                  Akun Google
+                </button>
+              </div>
+            )}
 
-            {!resetGoogleEmail ? (
-              <button
-                type="button"
-                onClick={() => void startGoogleOAuth('password_reset')}
-                disabled={googleLoading}
-                className="btn-cta w-full rounded-2xl px-4 py-3 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2.5 disabled:opacity-60"
-              >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                  <path
-                    fill="#ffffff"
-                    d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"
-                  />
-                </svg>
-                <span>
-                  {googleLoading ? 'Memverifikasi Google...' : 'Verifikasi Email dengan Akun Google'}
-                </span>
-              </button>
+            {!activeVerifiedResetEmail ? (
+              resetVerifyMethod === 'inbound_email' ? (
+                <InboundEmailVerifyBox
+                  purpose="reset_password"
+                  defaultRecipientEmail={authConfig.inboundVerifyEmail}
+                  initialEmail={email}
+                  verifiedEmail={resetInboundEmail}
+                  onVerified={(verified) => {
+                    setResetInboundEmail(verified);
+                    setResetGoogleEmail('');
+                    setErrorMsg('');
+                  }}
+                  onResetVerification={() => setResetInboundEmail('')}
+                  onShowToast={onShowToast}
+                />
+              ) : (
+                <div className="space-y-3">
+                  <div className="surface-inset rounded-2xl p-3.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Masuk ke akun Google yang terdaftar di NadiDonor untuk verifikasi otomatis, lalu langsung masukkan kata sandi baru Anda.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void startGoogleOAuth('password_reset')}
+                    disabled={googleLoading}
+                    className="btn-cta w-full rounded-2xl px-4 py-3 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2.5 disabled:opacity-60"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                      <path
+                        fill="#ffffff"
+                        d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"
+                      />
+                    </svg>
+                    <span>
+                      {googleLoading ? 'Memverifikasi Google...' : 'Verifikasi Email dengan Akun Google'}
+                    </span>
+                  </button>
+                </div>
+              )
             ) : (
               <form onSubmit={handleSubmitResetPassword} className="space-y-3">
                 <div className="pill-ok rounded-2xl px-3.5 py-2.5 text-xs font-extrabold flex items-center justify-between gap-2">
-                  <span className="truncate">Google Terverifikasi: {resetGoogleEmail}</span>
+                  <span className="truncate">
+                    {resetGoogleEmail ? 'Google Terverifikasi' : 'Email Terverifikasi'}:{' '}
+                    {activeVerifiedResetEmail}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setResetGoogleEmail('')}
+                    onClick={() => {
+                      setResetGoogleEmail('');
+                      setResetInboundEmail('');
+                    }}
                     className="underline text-[11px] shrink-0"
                   >
                     Ganti
@@ -626,44 +714,113 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <form onSubmit={handleSubmitEmailForm} className="space-y-3">
               {mode === 'register' && (
-                <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold">
-                      Langkah 1: Tautkan Akun Google (Wajib)
+                      Langkah 1: Verifikasi Email (Wajib)
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                        linkedGoogleEmail ? 'pill-ok' : 'pill-warn'
+                        linkedGoogleEmail || verifiedInboundEmail ? 'pill-ok' : 'pill-warn'
                       }`}
                     >
-                      {linkedGoogleEmail ? 'Tertaut' : 'Belum Tertaut'}
+                      {linkedGoogleEmail || verifiedInboundEmail
+                        ? 'Terverifikasi'
+                        : 'Belum Diverifikasi'}
                     </span>
                   </div>
 
-                  {linkedGoogleEmail ? (
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold truncate" style={{ color: 'var(--text-secondary)' }}>
-                        {linkedGoogleEmail}
-                      </span>
+                  {!linkedGoogleEmail && !verifiedInboundEmail && (
+                    <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 gap-1">
                       <button
                         type="button"
-                        onClick={() => void startGoogleOAuth('link_register')}
-                        disabled={googleLoading}
-                        className="text-[11px] font-extrabold underline shrink-0"
-                        style={{ color: 'var(--accent)' }}
+                        onClick={() => {
+                          setRegisterVerifyMethod('inbound_email');
+                          setErrorMsg('');
+                        }}
+                        className="py-1.5 px-2 rounded-xl text-[11px] font-extrabold transition"
+                        style={
+                          registerVerifyMethod === 'inbound_email'
+                            ? {
+                                background: 'var(--surface-strong)',
+                                color: 'var(--accent)',
+                                boxShadow: 'var(--shadow-outset)',
+                              }
+                            : { background: 'transparent', color: 'var(--text-secondary)' }
+                        }
                       >
-                        Ganti Akun
+                        Kirim Email Arah Balik
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRegisterVerifyMethod('google');
+                          setErrorMsg('');
+                        }}
+                        className="py-1.5 px-2 rounded-xl text-[11px] font-extrabold transition"
+                        style={
+                          registerVerifyMethod === 'google'
+                            ? {
+                                background: 'var(--surface-strong)',
+                                color: 'var(--accent)',
+                                boxShadow: 'var(--shadow-outset)',
+                              }
+                            : { background: 'transparent', color: 'var(--text-secondary)' }
+                        }
+                      >
+                        Tautkan Google
                       </button>
                     </div>
+                  )}
+
+                  {registerVerifyMethod === 'inbound_email' && !linkedGoogleEmail ? (
+                    <InboundEmailVerifyBox
+                      purpose="register"
+                      defaultRecipientEmail={authConfig.inboundVerifyEmail}
+                      initialEmail={email}
+                      verifiedEmail={verifiedInboundEmail}
+                      onVerified={(verified) => {
+                        setVerifiedInboundEmail(verified);
+                        setLinkedGoogleEmail('');
+                        setEmail(verified);
+                        setErrorMsg('');
+                      }}
+                      onResetVerification={() => {
+                        setVerifiedInboundEmail('');
+                        setEmail('');
+                      }}
+                      onShowToast={onShowToast}
+                    />
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => void startGoogleOAuth('link_register')}
-                      disabled={googleLoading}
-                      className="btn-tactile w-full py-2 rounded-xl text-xs font-extrabold disabled:opacity-60"
-                    >
-                      {googleLoading ? 'Membuka Google...' : 'Tautkan & Verifikasi Google'}
-                    </button>
+                    <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                      {linkedGoogleEmail ? (
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold truncate" style={{ color: 'var(--text-secondary)' }}>
+                            Google: {linkedGoogleEmail}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLinkedGoogleEmail('');
+                              setEmail('');
+                            }}
+                            className="text-[11px] font-extrabold underline shrink-0"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            Ganti Metode
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void startGoogleOAuth('link_register')}
+                          disabled={googleLoading}
+                          className="btn-tactile w-full py-2 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                        >
+                          {googleLoading ? 'Membuka Google...' : 'Tautkan & Verifikasi Google'}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -694,11 +851,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="email"
                   required
                   readOnly={mode === 'register'}
-                  value={mode === 'register' ? linkedGoogleEmail : email}
+                  value={
+                    mode === 'register'
+                      ? linkedGoogleEmail || verifiedInboundEmail || activeVerifiedRegisterEmail
+                      : email
+                  }
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={
                     mode === 'register'
-                      ? 'Terisi otomatis setelah menautkan Google'
+                      ? 'Terisi otomatis setelah verifikasi email di Langkah 1'
                       : 'nama@email.com'
                   }
                   className={`field-control w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold ${
@@ -829,7 +990,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <button
                 type="submit"
-                disabled={submitting || (mode === 'register' && !linkedGoogleEmail)}
+                disabled={
+                  submitting ||
+                  (mode === 'register' && !linkedGoogleEmail && !verifiedInboundEmail)
+                }
                 className="btn-cta w-full rounded-2xl font-extrabold text-sm py-3 disabled:opacity-60"
               >
                 {submitting

@@ -23,6 +23,7 @@ import type {
   SiteSettings,
   UserDonorPreference,
 } from '../src/types/nadidonor.ts';
+import type { EmailVerificationChallenge } from '../src/utils/inboundEmailVerify.ts';
 import { ensureD1Schema, enqueueD1Task, isD1Configured, queryD1 } from './d1Client.ts';
 
 export type AuthProvider = 'google' | 'email';
@@ -120,6 +121,7 @@ export interface NadiDonorStore {
   donationComments: DonationComment[];
   chatSettings: ChatSettings;
   conversations: ChatConversation[];
+  emailChallenges?: EmailVerificationChallenge[];
   userDonorPrefs: Record<string, UserDonorPreference>;
   auditLogs: AuditLogEntry[];
 }

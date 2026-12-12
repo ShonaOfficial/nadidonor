@@ -55,6 +55,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   adsensePlacements: { ...DEFAULT_ADSENSE_PLACEMENTS },
   adsenseSlots: { ...DEFAULT_ADSENSE_SLOTS },
   adsTxtContent: '',
+  inboundVerifyEmail: 'verifikasi@nadidonor.my.id',
   showStockMonitor: true,
 };
 

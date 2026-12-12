@@ -51,6 +51,20 @@ import {
   syncAdsTxtWithPublisherId,
 } from '../src/utils/adsense';
 
+import {
+  EMAIL_CHALLENGE_COOKIE_NAME,
+  EMAIL_CHALLENGE_TTL_MS,
+  extractBareEmailAddress,
+  extractEmailVerificationCodes,
+  generateChallengeId,
+  generateEmailVerificationCode,
+  normalizeVerifyEmail,
+  pruneEmailChallenges,
+  resolveInboundVerifyEmail,
+  type EmailChallengePurpose,
+  type EmailVerificationChallenge,
+} from '../src/utils/inboundEmailVerify';
+
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
@@ -76,6 +90,17 @@ export interface PagesEnv {
   CLOUDFLARE_TURNSTILE_SECRET_KEY?: string;
   GARISKODE_API_KEY?: string;
   ADMIN_EMAIL?: string;
+  INBOUND_VERIFY_EMAIL?: string;
+  INBOUND_EMAIL_WEBHOOK_SECRET?: string;
+}
+
+export interface InboundEmailMessage {
+  readonly from: string;
+  readonly to: string;
+  readonly headers: Headers;
+  readonly raw: ReadableStream<Uint8Array>;
+  readonly rawSize?: number;
+  setReject?: (reason: string) => void;
 }
 
 interface PagesContext {
@@ -797,6 +822,21 @@ function validateAndMergeSiteSettings(
   if (input.showStockMonitor !== undefined) {
     next.showStockMonitor = Boolean(input.showStockMonitor);
   }
+  if (input.inboundVerifyEmail !== undefined) {
+    const raw = typeof input.inboundVerifyEmail === 'string' ? input.inboundVerifyEmail.trim() : '';
+    if (raw) {
+      const normalized = normalizeVerifyEmail(raw);
+      if (!normalized) {
+        return {
+          error:
+            'Alamat email verifikasi arah balik tidak valid (contoh: verifikasi@nadidonor.my.id).',
+        };
+      }
+      next.inboundVerifyEmail = normalized;
+    } else {
+      next.inboundVerifyEmail = '';
+    }
+  }
 
   return { settings: next };
 }
@@ -1173,8 +1213,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return assetRes;
   }
 
-  // Origin check for mutating API routes
-  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method) && !isAllowedOrigin(request, env)) {
+  // Origin check for mutating API routes (server-to-server inbound email webhook uses Bearer secret auth instead)
+  if (
+    ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method) &&
+    pathname !== '/api/webhooks/inbound-email' &&
+    !isAllowedOrigin(request, env)
+  ) {
     return jsonResponse({ error: 'Permintaan ditolak: Origin tidak valid.' }, 403);
   }
 
@@ -1190,6 +1234,18 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       } catch {
         hasAdmin = false;
       }
+      let siteSettings: SiteSettings = DEFAULT_SITE_SETTINGS;
+      try {
+        const saved = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
+        siteSettings = { ...DEFAULT_SITE_SETTINGS, ...saved };
+      } catch {
+        siteSettings = DEFAULT_SITE_SETTINGS;
+      }
+      const inboundVerifyEmail = resolveInboundVerifyEmail(
+        siteSettings.inboundVerifyEmail,
+        env.INBOUND_VERIFY_EMAIL,
+        siteSettings.canonicalUrl
+      );
       return jsonResponse({
         googleConfigured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
         d1Configured: hasD1Config(env),
@@ -1197,6 +1253,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         turnstileSiteKey: env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '',
         turnstileEnforced: Boolean(env.CLOUDFLARE_TURNSTILE_SECRET_KEY),
         hasAdmin,
+        inboundVerifyEmail,
       });
     }
 
@@ -1544,11 +1601,15 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     }
 
     // ---------------------------------------------------------------------
-    // EMAIL + PASSWORD AUTH (REQUIRES LINKED GOOGLE) & GOOGLE PASSWORD RESET
+    // EMAIL + PASSWORD AUTH (GOOGLE LINK OR INBOUND EMAIL VERIFICATION)
     // ---------------------------------------------------------------------
     if (method === 'POST' && pathname === '/api/auth/register') {
       const cookies = parseCookies(request);
       const clearIntentCookie = buildCookieHeader(GOOGLE_INTENT_COOKIE_NAME, '', {
+        maxAge: 0,
+        path: '/api/auth',
+      });
+      const clearChallengeCookie = buildCookieHeader(EMAIL_CHALLENGE_COOKIE_NAME, '', {
         maxAge: 0,
         path: '/api/auth',
       });
@@ -1561,29 +1622,63 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         exp?: number;
       }>(cookies[GOOGLE_INTENT_COOKIE_NAME], env);
 
-      if (
-        !intent ||
-        intent.purpose !== 'link_register' ||
-        !intent.email ||
-        !intent.exp ||
-        intent.exp < Math.floor(Date.now() / 1000)
-      ) {
+      const hasValidGoogleIntent = Boolean(
+        intent &&
+          intent.purpose === 'link_register' &&
+          intent.email &&
+          intent.exp &&
+          intent.exp >= Math.floor(Date.now() / 1000)
+      );
+
+      let verifiedEmailChallenge: EmailVerificationChallenge | null = null;
+      let activeChallenges: EmailVerificationChallenge[] = [];
+      if (!hasValidGoogleIntent) {
+        const challengeCookieId = cookies[EMAIL_CHALLENGE_COOKIE_NAME];
+        const rawChallenges = await getCollection<EmailVerificationChallenge[]>(
+          env,
+          'emailChallenges',
+          []
+        );
+        const nowMs = Date.now();
+        activeChallenges = pruneEmailChallenges(rawChallenges, nowMs);
+        const matched = challengeCookieId
+          ? activeChallenges.find(
+              (c) =>
+                c.id === challengeCookieId &&
+                c.purpose === 'register' &&
+                c.status === 'verified' &&
+                Date.parse(c.expiresAt) > nowMs
+            )
+          : undefined;
+        if (matched) {
+          verifiedEmailChallenge = matched;
+        }
+      }
+
+      if (!hasValidGoogleIntent && !verifiedEmailChallenge) {
+        const failHeaders = new Headers();
+        failHeaders.append('Set-Cookie', clearIntentCookie);
         return jsonResponse(
           {
             error:
-              'Wajib menautkan & memverifikasi akun Google terlebih dahulu sebelum mendaftar dengan kata sandi.',
+              'Wajib memverifikasi email melalui akun Google atau kirim email arah balik terlebih dahulu.',
           },
           400,
-          { 'Set-Cookie': clearIntentCookie }
+          failHeaders
         );
       }
 
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const verifiedEmail = (
+        (hasValidGoogleIntent ? intent?.email : verifiedEmailChallenge?.email) || ''
+      )
+        .trim()
+        .toLowerCase();
       const name =
         typeof body['name'] === 'string' && body['name'].trim()
           ? body['name'].trim()
-          : (intent.name || '').trim();
-      const email = intent.email.trim().toLowerCase();
+          : ((hasValidGoogleIntent ? intent?.name : '') || '').trim();
+      const email = verifiedEmail;
       const password = typeof body['password'] === 'string' ? body['password'] : '';
       const turnstileToken =
         typeof body['turnstileToken'] === 'string' ? body['turnstileToken'] : undefined;
@@ -1594,9 +1689,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         body['email'].trim().toLowerCase() !== email
       ) {
         return jsonResponse(
-          { error: 'Alamat email harus sama persis dengan akun Google yang ditautkan.' },
-          400,
-          { 'Set-Cookie': clearIntentCookie }
+          { error: 'Alamat email harus sama persis dengan email yang sudah diverifikasi.' },
+          400
         );
       }
       if (name.length < 2 || name.length > 80) {
@@ -1620,9 +1714,20 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
       const existingUser = await getUserByEmail(env, email);
       if (existingUser) {
-        return jsonResponse({ error: 'Email tersebut sudah terdaftar. Silakan masuk.' }, 409, {
-          'Set-Cookie': clearIntentCookie,
-        });
+        const conflictHeaders = new Headers();
+        conflictHeaders.append('Set-Cookie', clearIntentCookie);
+        conflictHeaders.append('Set-Cookie', clearChallengeCookie);
+        return jsonResponse(
+          { error: 'Email tersebut sudah terdaftar. Silakan masuk.' },
+          409,
+          conflictHeaders
+        );
+      }
+
+      // Consume single-use inbound email challenge atomically before creating account
+      if (verifiedEmailChallenge) {
+        const remaining = activeChallenges.filter((c) => c.id !== verifiedEmailChallenge!.id);
+        await saveCollection(env, 'emailChallenges', remaining);
       }
 
       const users = await listUsers(env);
@@ -1639,11 +1744,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         id: `USR-${randomHex(4).toUpperCase()}`,
         name,
         email,
-        avatarUrl: intent.avatarUrl || '',
+        avatarUrl: hasValidGoogleIntent ? intent?.avatarUrl || '' : '',
         role: shouldBeAdminByEnv || isFirstUser ? 'admin' : 'user',
         status: 'active',
         provider: 'email',
-        googleLinked: true,
+        googleLinked: hasValidGoogleIntent,
         passwordHash: await hashPassword(password),
         bloodType,
         city:
@@ -1691,14 +1796,15 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         newUser.id,
         newUser.name,
         'USER_REGISTER',
-        `Pendaftaran akun baru dengan sandi & tautan Google (${newUser.role})${
-          claimedDonor ? ` + klaim kartu ${claimedDonor.id}` : ''
-        }`
+        `Pendaftaran akun baru dengan sandi & ${
+          hasValidGoogleIntent ? 'tautan Google' : 'verifikasi email arah balik'
+        } (${newUser.role})${claimedDonor ? ` + klaim kartu ${claimedDonor.id}` : ''}`
       );
 
       const sessionToken = await createSessionToken(newUser, env);
       const headers = new Headers();
       headers.append('Set-Cookie', clearIntentCookie);
+      headers.append('Set-Cookie', clearChallengeCookie);
       headers.append(
         'Set-Cookie',
         buildCookieHeader(SESSION_COOKIE_NAME, sessionToken, {
@@ -1818,6 +1924,275 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         })
       );
       return jsonResponse({ user: toPublicUser(user) }, 200, headers);
+    }
+
+    // ---------------------------------------------------------------------
+    // INBOUND ("REVERSE") EMAIL VERIFICATION & EMAIL PASSWORD RESET
+    // ---------------------------------------------------------------------
+    if (method === 'POST' && pathname === '/api/auth/email-challenge/start') {
+      const body = (await request.json().catch(() => ({}))) as {
+        email?: unknown;
+        purpose?: unknown;
+      };
+      const email = normalizeVerifyEmail(body.email);
+      const purpose: EmailChallengePurpose =
+        body.purpose === 'reset_password' ? 'reset_password' : 'register';
+
+      if (!email) {
+        return jsonResponse({ error: 'Masukkan alamat email yang valid.' }, 400);
+      }
+
+      const existingUser = await getUserByEmail(env, email);
+      if (purpose === 'register' && existingUser) {
+        return jsonResponse(
+          {
+            error:
+              'Email tersebut sudah terdaftar. Silakan masuk atau gunakan fitur Lupa Kata Sandi.',
+          },
+          409
+        );
+      }
+      if (purpose === 'reset_password') {
+        if (!existingUser) {
+          return jsonResponse({ error: 'Email tersebut belum terdaftar di NadiDonor.' }, 404);
+        }
+        if (existingUser.status === 'suspended') {
+          return jsonResponse({ error: 'Akun Anda sedang dinonaktifkan oleh Admin.' }, 403);
+        }
+      }
+
+      const nowMs = Date.now();
+      const rawChallenges = await getCollection<EmailVerificationChallenge[]>(
+        env,
+        'emailChallenges',
+        []
+      );
+      const activeChallenges = pruneEmailChallenges(rawChallenges, nowMs).filter(
+        (c) => !(c.email === email && c.purpose === purpose && c.status === 'pending')
+      );
+
+      const challenge: EmailVerificationChallenge = {
+        id: generateChallengeId(),
+        code: generateEmailVerificationCode(),
+        email,
+        purpose,
+        status: 'pending',
+        createdAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(nowMs + EMAIL_CHALLENGE_TTL_MS).toISOString(),
+      };
+
+      await saveCollection(env, 'emailChallenges', [challenge, ...activeChallenges].slice(0, 150));
+
+      const savedSettings = await getCollection<SiteSettings>(
+        env,
+        'siteSettings',
+        DEFAULT_SITE_SETTINGS
+      );
+      const recipientEmail = resolveInboundVerifyEmail(
+        savedSettings.inboundVerifyEmail,
+        env.INBOUND_VERIFY_EMAIL,
+        savedSettings.canonicalUrl
+      );
+
+      const headers = new Headers();
+      headers.append(
+        'Set-Cookie',
+        buildCookieHeader(EMAIL_CHALLENGE_COOKIE_NAME, challenge.id, {
+          maxAge: Math.floor(EMAIL_CHALLENGE_TTL_MS / 1000),
+          path: '/api/auth',
+        })
+      );
+
+      return jsonResponse(
+        {
+          challengeId: challenge.id,
+          code: challenge.code,
+          email: challenge.email,
+          purpose: challenge.purpose,
+          recipientEmail,
+          expiresAt: challenge.expiresAt,
+        },
+        201,
+        headers
+      );
+    }
+
+    if (method === 'GET' && pathname === '/api/auth/email-challenge/status') {
+      const cookies = parseCookies(request);
+      const cookieId = cookies[EMAIL_CHALLENGE_COOKIE_NAME];
+      const queryId = (url.searchParams.get('id') || '').trim();
+
+      if (!cookieId || (queryId && queryId !== cookieId)) {
+        return jsonResponse({ status: 'expired' });
+      }
+
+      const nowMs = Date.now();
+      const rawChallenges = await getCollection<EmailVerificationChallenge[]>(
+        env,
+        'emailChallenges',
+        []
+      );
+      const activeChallenges = pruneEmailChallenges(rawChallenges, nowMs);
+      const challenge = activeChallenges.find((c) => c.id === cookieId);
+
+      if (!challenge || Date.parse(challenge.expiresAt) <= nowMs) {
+        return jsonResponse({ status: 'expired' });
+      }
+
+      return jsonResponse({
+        status: challenge.status,
+        email: challenge.email,
+        purpose: challenge.purpose,
+        expiresAt: challenge.expiresAt,
+        verifiedAt: challenge.verifiedAt || null,
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/reset-password-email') {
+      const cookies = parseCookies(request);
+      const clearChallengeCookie = buildCookieHeader(EMAIL_CHALLENGE_COOKIE_NAME, '', {
+        maxAge: 0,
+        path: '/api/auth',
+      });
+      const challengeCookieId = cookies[EMAIL_CHALLENGE_COOKIE_NAME];
+
+      if (!challengeCookieId) {
+        return jsonResponse(
+          {
+            error:
+              'Sesi verifikasi email tidak ditemukan atau kedaluwarsa. Silakan ulangi verifikasi email.',
+          },
+          401,
+          { 'Set-Cookie': clearChallengeCookie }
+        );
+      }
+
+      const body = (await request.json().catch(() => ({}))) as {
+        newPassword?: unknown;
+        turnstileToken?: unknown;
+      };
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      const turnstileToken =
+        typeof body.turnstileToken === 'string' ? body.turnstileToken : undefined;
+
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        return jsonResponse({ error: 'Kata sandi baru minimal 6 karakter.' }, 400);
+      }
+
+      const turnstileOk = await verifyTurnstileToken(
+        env,
+        turnstileToken,
+        request.headers.get('cf-connecting-ip')
+      );
+      if (!turnstileOk) {
+        return jsonResponse({ error: 'Verifikasi keamanan gagal atau belum diselesaikan.' }, 400);
+      }
+
+      const nowMs = Date.now();
+      const rawChallenges = await getCollection<EmailVerificationChallenge[]>(
+        env,
+        'emailChallenges',
+        []
+      );
+      const activeChallenges = pruneEmailChallenges(rawChallenges, nowMs);
+      const matched = activeChallenges.find(
+        (c) =>
+          c.id === challengeCookieId &&
+          c.purpose === 'reset_password' &&
+          c.status === 'verified' &&
+          Date.parse(c.expiresAt) > nowMs
+      );
+
+      if (!matched) {
+        return jsonResponse(
+          {
+            error:
+              'Verifikasi email belum diterima atau sudah kedaluwarsa. Silakan kirim ulang email verifikasi.',
+          },
+          401,
+          { 'Set-Cookie': clearChallengeCookie }
+        );
+      }
+
+      // Atomically consume single-use challenge
+      await saveCollection(
+        env,
+        'emailChallenges',
+        activeChallenges.filter((c) => c.id !== matched.id)
+      );
+
+      const user = await getUserByEmail(env, matched.email);
+      if (!user) {
+        return jsonResponse({ error: 'Akun pengguna tidak ditemukan.' }, 404, {
+          'Set-Cookie': clearChallengeCookie,
+        });
+      }
+      if (user.status === 'suspended') {
+        return jsonResponse({ error: 'Akun Anda sedang dinonaktifkan oleh Admin.' }, 403, {
+          'Set-Cookie': clearChallengeCookie,
+        });
+      }
+
+      const now = new Date().toISOString();
+      user.passwordHash = await hashPassword(newPassword);
+      user.updatedAt = now;
+      user.lastLoginAt = now;
+      await upsertUser(env, user);
+      await appendAuditLog(
+        env,
+        user.id,
+        user.name,
+        'PASSWORD_RESET_EMAIL',
+        `Reset kata sandi melalui verifikasi email arah balik (${user.email})`
+      );
+
+      const sessionToken = await createSessionToken(user, env);
+      const headers = new Headers();
+      headers.append('Set-Cookie', clearChallengeCookie);
+      headers.append(
+        'Set-Cookie',
+        buildCookieHeader(SESSION_COOKIE_NAME, sessionToken, {
+          maxAge: SESSION_TTL_SEC,
+          path: '/',
+        })
+      );
+      return jsonResponse({ user: toPublicUser(user) }, 200, headers);
+    }
+
+    if (method === 'POST' && pathname === '/api/webhooks/inbound-email') {
+      const configuredSecret = (env.INBOUND_EMAIL_WEBHOOK_SECRET || '').trim();
+      if (!configuredSecret) {
+        return jsonResponse({ error: 'Webhook email belum dikonfigurasi.' }, 503);
+      }
+
+      const authHeader = request.headers.get('authorization') || '';
+      const providedSecret = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!providedSecret || !timingSafeEqualStr(providedSecret, configuredSecret)) {
+        return jsonResponse({ error: 'Token webhook tidak valid.' }, 401);
+      }
+
+      const body = (await request.json().catch(() => ({}))) as {
+        from?: unknown;
+        subject?: unknown;
+        text?: unknown;
+        html?: unknown;
+      };
+      const senderEmail = extractBareEmailAddress(typeof body.from === 'string' ? body.from : '');
+      if (!senderEmail) {
+        return jsonResponse({ error: 'Alamat pengirim tidak valid.' }, 400);
+      }
+
+      const combinedText = [
+        typeof body.subject === 'string' ? body.subject : '',
+        typeof body.text === 'string' ? body.text : '',
+        typeof body.html === 'string' ? body.html : '',
+      ]
+        .join('\n')
+        .slice(0, 65536)
+        .replace(/=\r?\n/g, '');
+
+      const matched = await verifyInboundEmailCodeForSender(env, senderEmail, combinedText);
+      return jsonResponse({ ok: true, matched });
     }
 
     if (method === 'POST' && pathname === '/api/auth/login') {
@@ -4854,3 +5229,111 @@ export async function runScheduledChatCleanup(env: PagesEnv): Promise<{
     deletedMediaCount,
   };
 }
+
+async function verifyInboundEmailCodeForSender(
+  env: PagesEnv,
+  senderEmail: string,
+  textPayload: string
+): Promise<boolean> {
+  const codes = extractEmailVerificationCodes(textPayload);
+  if (codes.length === 0) return false;
+
+  const nowMs = Date.now();
+  const rawChallenges = await getCollection<EmailVerificationChallenge[]>(
+    env,
+    'emailChallenges',
+    []
+  );
+  const activeChallenges = pruneEmailChallenges(rawChallenges, nowMs);
+  const target = activeChallenges.find(
+    (c) =>
+      c.status === 'pending' &&
+      c.email === senderEmail &&
+      codes.includes(c.code) &&
+      Date.parse(c.expiresAt) > nowMs
+  );
+
+  if (!target) return false;
+
+  target.status = 'verified';
+  target.verifiedAt = new Date(nowMs).toISOString();
+  await saveCollection(env, 'emailChallenges', activeChallenges);
+  await appendAuditLog(
+    env,
+    'system',
+    'Email Routing',
+    'EMAIL_INBOUND_VERIFIED',
+    `Verifikasi email arah balik diterima dari ${senderEmail} (${target.purpose})`
+  );
+  return true;
+}
+
+async function readStreamHeadText(
+  stream: ReadableStream<Uint8Array> | undefined,
+  maxBytes = 65536
+): Promise<string> {
+  if (!stream) return '';
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return textDecoder.decode(merged);
+}
+
+/**
+ * Cloudflare Email Routing Worker handler (invoked from worker.ts export default.email).
+ * Receives incoming verification emails sent by users (e.g. to verifikasi@nadidonor.my.id),
+ * checks sender authentication headers, extracts the NDV-XXXX-XXXX code, and marks the
+ * matching pending challenge in D1 as verified.
+ */
+export async function handleInboundVerificationEmail(
+  message: InboundEmailMessage,
+  env: PagesEnv
+): Promise<void> {
+  const senderEmail = extractBareEmailAddress(message.from || '');
+  if (!senderEmail) {
+    message.setReject?.('Invalid sender address');
+    return;
+  }
+
+  // Reject clearly spoofed mail if both SPF and DKIM explicitly fail
+  const authResults = (message.headers?.get('authentication-results') || '').toLowerCase();
+  if (authResults.includes('spf=fail') && authResults.includes('dkim=fail')) {
+    message.setReject?.('Sender authentication failed');
+    return;
+  }
+
+  const subjectHeader = message.headers?.get('subject') || '';
+  const rawHeadText = await readStreamHeadText(message.raw, 65536);
+  const combinedText = `${subjectHeader}\n${rawHeadText}`.replace(/=\r?\n/g, '');
+
+  await verifyInboundEmailCodeForSender(env, senderEmail, combinedText);
+}
+
