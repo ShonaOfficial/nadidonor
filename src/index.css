@@ -403,6 +403,42 @@ select option:checked {
   box-shadow: var(--shadow-inset);
 }
 
+.header-btn {
+  background: var(--surface-strong);
+  color: var(--text-primary);
+  border: 1px solid var(--border-control);
+  box-shadow: var(--shadow-outset);
+  height: 36px;
+  min-height: 36px;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.header-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.header-btn-accent {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: var(--shadow-cta);
+  height: 36px;
+  min-height: 36px;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.header-btn-accent:hover {
+  background: var(--accent-hover);
+}
+
 .pill-ok {
   background: var(--ok-bg);
   color: var(--ok-text);
