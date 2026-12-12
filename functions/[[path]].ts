@@ -87,6 +87,7 @@ export interface PagesEnv {
   CLOUDFLARE_D1_DATABASE_ID?: string;
   CLOUDFLARE_API_TOKEN?: string;
   VITE_CLOUDFLARE_TURNSTILE_SITE_KEY?: string;
+  CLOUDFLARE_TURNSTILE_SITE_KEY?: string;
   CLOUDFLARE_TURNSTILE_SECRET_KEY?: string;
   GARISKODE_API_KEY?: string;
   ADMIN_EMAIL?: string;
@@ -1246,12 +1247,17 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         env.INBOUND_VERIFY_EMAIL,
         siteSettings.canonicalUrl
       );
+      const turnstileSiteKey = (
+        env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY ||
+        env.CLOUDFLARE_TURNSTILE_SITE_KEY ||
+        ''
+      ).trim();
       return jsonResponse({
         googleConfigured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
         d1Configured: hasD1Config(env),
         qrConfigured: Boolean((env.GARISKODE_API_KEY || '').trim()),
-        turnstileSiteKey: env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY || '',
-        turnstileEnforced: Boolean(env.CLOUDFLARE_TURNSTILE_SECRET_KEY),
+        turnstileSiteKey,
+        turnstileEnforced: Boolean((env.CLOUDFLARE_TURNSTILE_SECRET_KEY || '').trim()),
         hasAdmin,
         inboundVerifyEmail,
       });

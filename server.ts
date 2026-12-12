@@ -567,8 +567,12 @@ app.get('/api/auth/config', (_req, res) => {
     googleConfigured: Boolean(process.env['GOOGLE_CLIENT_ID'] && process.env['GOOGLE_CLIENT_SECRET']),
     d1Configured: isD1Configured(),
     qrConfigured: Boolean(process.env['GARISKODE_API_KEY']),
-    turnstileSiteKey: process.env['VITE_CLOUDFLARE_TURNSTILE_SITE_KEY'] || '',
-    turnstileEnforced: Boolean(process.env['CLOUDFLARE_TURNSTILE_SECRET_KEY']),
+    turnstileSiteKey: (
+      process.env['VITE_CLOUDFLARE_TURNSTILE_SITE_KEY'] ||
+      process.env['CLOUDFLARE_TURNSTILE_SITE_KEY'] ||
+      ''
+    ).trim(),
+    turnstileEnforced: Boolean((process.env['CLOUDFLARE_TURNSTILE_SECRET_KEY'] || '').trim()),
     hasAdmin: store.users.some((u) => u.role === 'admin'),
     inboundVerifyEmail,
   });

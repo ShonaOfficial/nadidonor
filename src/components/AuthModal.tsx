@@ -13,6 +13,7 @@ declare global {
           callback: (token: string) => void;
           'expired-callback'?: () => void;
           'error-callback'?: () => void;
+          'refresh-expired'?: 'auto' | 'manual' | 'never';
           theme?: 'light' | 'dark' | 'auto';
         }
       ) => string;
@@ -101,24 +102,53 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     };
   }, []);
 
-  // Load security verification widget only when configured
+  const effectiveTurnstileSiteKey = (
+    authConfig.turnstileSiteKey ||
+    (import.meta.env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY as string | undefined) ||
+    ''
+  ).trim();
+  const activeVerifiedRegisterEmail =
+    registerVerifyMethod === 'google' ? linkedGoogleEmail : verifiedInboundEmail;
+  const activeVerifiedResetEmail =
+    resetVerifyMethod === 'google' ? resetGoogleEmail : resetInboundEmail;
+  const showTurnstileWidget = Boolean(
+    open && effectiveTurnstileSiteKey && (mode !== 'reset' || Boolean(activeVerifiedResetEmail))
+  );
+
+  // Load security verification widget whenever its container mounts (login, register, or post-verify reset)
   useEffect(() => {
-    if (!open || !authConfig.turnstileSiteKey || !turnstileRef.current) return;
+    setTurnstileToken('');
+    if (!showTurnstileWidget || !effectiveTurnstileSiteKey || !turnstileRef.current) return;
 
     let cancelled = false;
+    let pollScriptTimer: ReturnType<typeof setInterval> | null = null;
+    let existingScript: HTMLScriptElement | null = null;
+
     const renderWidget = () => {
       if (cancelled || !turnstileRef.current || !window.turnstile) return;
+      if (pollScriptTimer) {
+        clearInterval(pollScriptTimer);
+        pollScriptTimer = null;
+      }
       if (widgetIdRef.current && window.turnstile.remove) {
         try {
           window.turnstile.remove(widgetIdRef.current);
         } catch {
           // ignore
         }
+        widgetIdRef.current = undefined;
       }
+      turnstileRef.current.innerHTML = '';
       widgetIdRef.current = window.turnstile.render(turnstileRef.current, {
-        sitekey: authConfig.turnstileSiteKey,
+        sitekey: effectiveTurnstileSiteKey,
         theme: 'auto',
-        callback: (token: string) => setTurnstileToken(token),
+        'refresh-expired': 'auto',
+        callback: (token: string) => {
+          setTurnstileToken(token);
+          setErrorMsg((prev) =>
+            prev.includes('verifikasi keamanan') ? '' : prev
+          );
+        },
         'expired-callback': () => setTurnstileToken(''),
         'error-callback': () => setTurnstileToken(''),
       });
@@ -127,11 +157,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (window.turnstile) {
       renderWidget();
     } else {
-      const existing = document.querySelector<HTMLScriptElement>(
+      existingScript = document.querySelector<HTMLScriptElement>(
         'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]'
       );
-      if (existing) {
-        existing.addEventListener('load', renderWidget);
+      if (existingScript) {
+        existingScript.addEventListener('load', renderWidget);
       } else {
         const script = document.createElement('script');
         script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
@@ -139,11 +169,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         script.defer = true;
         script.onload = renderWidget;
         document.head.appendChild(script);
+        existingScript = script;
       }
+      // Fallback poll in case the script finished loading before listener attached
+      pollScriptTimer = setInterval(() => {
+        if (window.turnstile) {
+          renderWidget();
+        }
+      }, 150);
     }
 
     return () => {
       cancelled = true;
+      if (pollScriptTimer) clearInterval(pollScriptTimer);
+      if (existingScript) existingScript.removeEventListener('load', renderWidget);
       if (widgetIdRef.current && window.turnstile?.remove) {
         try {
           window.turnstile.remove(widgetIdRef.current);
@@ -153,7 +192,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         widgetIdRef.current = undefined;
       }
     };
-  }, [open, authConfig.turnstileSiteKey, mode]);
+  }, [showTurnstileWidget, effectiveTurnstileSiteKey, mode]);
 
   useEffect(() => {
     if (!open) return;
@@ -295,11 +334,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const activeVerifiedRegisterEmail =
-    registerVerifyMethod === 'google' ? linkedGoogleEmail : verifiedInboundEmail;
-  const activeVerifiedResetEmail =
-    resetVerifyMethod === 'google' ? resetGoogleEmail : resetInboundEmail;
-
   const handleSubmitEmailForm = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -313,7 +347,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     if (authConfig.turnstileEnforced && !turnstileToken) {
-      setErrorMsg('Selesaikan verifikasi keamanan terlebih dahulu.');
+      setErrorMsg(
+        effectiveTurnstileSiteKey
+          ? 'Selesaikan verifikasi keamanan (Cloudflare Turnstile) di bawah terlebih dahulu.'
+          : 'Konfigurasi Turnstile belum lengkap: VITE_CLOUDFLARE_TURNSTILE_SITE_KEY belum diatur di Cloudflare Workers.'
+      );
       return;
     }
 
@@ -401,7 +439,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
     if (authConfig.turnstileEnforced && !turnstileToken) {
-      setErrorMsg('Selesaikan verifikasi keamanan terlebih dahulu.');
+      setErrorMsg(
+        effectiveTurnstileSiteKey
+          ? 'Selesaikan verifikasi keamanan (Cloudflare Turnstile) di bawah terlebih dahulu.'
+          : 'Konfigurasi Turnstile belum lengkap: VITE_CLOUDFLARE_TURNSTILE_SITE_KEY belum diatur di Cloudflare Workers.'
+      );
       return;
     }
 
@@ -420,6 +462,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const data = (await resp.json()) as { user?: AuthUser; error?: string };
       if (!resp.ok || !data.user) {
         setErrorMsg(data.error || 'Gagal memperbarui kata sandi.');
+        if (widgetIdRef.current && window.turnstile?.reset) {
+          window.turnstile.reset(widgetIdRef.current);
+        }
+        setTurnstileToken('');
         return;
       }
 
@@ -653,9 +699,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   />
                 </div>
 
-                {authConfig.turnstileSiteKey && (
-                  <div className="surface-inset rounded-2xl p-3">
+                {effectiveTurnstileSiteKey && (
+                  <div className="surface-inset rounded-2xl p-3 space-y-2">
                     <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
+                    {!turnstileToken && (
+                      <div className="flex items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        <span>Tunggu centang hijau verifikasi keamanan...</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (widgetIdRef.current && window.turnstile?.reset) {
+                              window.turnstile.reset(widgetIdRef.current);
+                            }
+                          }}
+                          className="underline font-bold"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          Muat Ulang
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -982,9 +1045,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               )}
 
-              {authConfig.turnstileSiteKey && (
-                <div className="surface-inset rounded-2xl p-3">
+              {effectiveTurnstileSiteKey && (
+                <div className="surface-inset rounded-2xl p-3 space-y-2">
                   <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
+                  {!turnstileToken && (
+                    <div className="flex items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <span>Tunggu centang hijau verifikasi keamanan...</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (widgetIdRef.current && window.turnstile?.reset) {
+                            window.turnstile.reset(widgetIdRef.current);
+                          }
+                        }}
+                        className="underline font-bold"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        Muat Ulang
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
