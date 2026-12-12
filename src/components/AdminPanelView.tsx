@@ -27,6 +27,12 @@ import type {
 import { formatRupiah, sanitizeDigitsOnly } from '../utils/donation';
 import { uploadMediaToServer } from '../utils/mediaUpload';
 import { renderChatTemplate, resolveChatFooterUrl } from '../utils/whatsappChat';
+import {
+  buildAdsenseMetaTagHtml,
+  buildDefaultAdsTxtLine,
+  extractAdsensePublisherId,
+  syncAdsTxtWithPublisherId,
+} from '../utils/adsense';
 
 export type AdminSubTab = 'users' | 'moderation' | 'events' | 'donations' | 'chat' | 'seo' | 'integrations';
 
@@ -2389,20 +2395,32 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             <section className="surface-card rounded-3xl p-5 sm:p-6 space-y-4 flex flex-col justify-between">
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="fluid-h2 font-extrabold">Google AdSense</h2>
-                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${siteForm.adsenseEnabled ? 'pill-ok' : 'surface-inset'}`}>
-                    {siteForm.adsenseEnabled ? 'Aktif' : 'Nonaktif'}
+                  <h2 className="fluid-h2 font-extrabold">Google AdSense &amp; ads.txt</h2>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      siteForm.adsenseEnabled
+                        ? 'pill-ok'
+                        : extractAdsensePublisherId(siteForm.adsensePublisherId)
+                          ? 'pill-warn'
+                          : 'surface-inset'
+                    }`}
+                  >
+                    {siteForm.adsenseEnabled
+                      ? 'Auto Ads Aktif'
+                      : extractAdsensePublisherId(siteForm.adsensePublisherId)
+                        ? 'Meta & ads.txt Siap'
+                        : 'Belum Diisi'}
                   </span>
                 </div>
                 <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Aktifkan Auto Ads &amp; verifikasi meta <code>google-adsense-account</code> dengan Publisher ID resmi Anda.
+                  Cukup tempel <strong>meta tag AdSense</strong>, skrip <code>adsbygoogle.js</code>, baris <code>ads.txt</code>, atau Publisher ID — kode <code>ca-pub-...</code> akan <strong>otomatis terdeteksi</strong> dan mengisi meta tag serta file <code>/ads.txt</code>.
                 </p>
 
                 <label className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer">
                   <div>
-                    <p className="text-xs font-extrabold">Aktifkan Skrip Google AdSense</p>
+                    <p className="text-xs font-extrabold">Aktifkan Skrip Google AdSense (Auto Ads)</p>
                     <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Memuat <code>adsbygoogle.js</code> dan tag verifikasi Publisher ID secara aman.
+                      Meta tag <code>google-adsense-account</code> dan <code>/ads.txt</code> otomatis aktif begitu kode terisi; centang ini untuk memuat skrip <code>adsbygoogle.js</code>.
                     </p>
                   </div>
                   <input
@@ -2416,18 +2434,125 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </label>
 
                 <div>
-                  <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Publisher ID AdSense (Format: ca-pub-XXXXXXXXXXXXXXXX)
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="text-xs font-bold block" style={{ color: 'var(--text-secondary)' }}>
+                      Publisher ID / Tempel Meta Tag AdSense (Deteksi Otomatis)
+                    </label>
+                    {extractAdsensePublisherId(siteForm.adsensePublisherId) && (
+                      <span className="pill-ok px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                        Kode Terdeteksi Otomatis
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={siteForm.adsensePublisherId}
-                    onChange={(e) =>
-                      setSiteForm((prev) => ({ ...prev, adsensePublisherId: e.target.value.trim() }))
-                    }
-                    placeholder="ca-pub-0000000000000000"
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const detected = extractAdsensePublisherId(raw);
+                      if (detected) {
+                        setSiteForm((prev) => ({
+                          ...prev,
+                          adsensePublisherId: detected,
+                          adsTxtContent: syncAdsTxtWithPublisherId(prev.adsTxtContent || '', detected),
+                        }));
+                      } else {
+                        setSiteForm((prev) => ({
+                          ...prev,
+                          adsensePublisherId: raw.trim(),
+                        }));
+                      }
+                    }}
+                    placeholder='<meta name="google-adsense-account" content="ca-pub-0000000000000000"> atau ca-pub-...'
                     className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono"
                   />
+                  <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                    Mendukung tempel langsung <code>&lt;meta name=&quot;google-adsense-account&quot; ...&gt;</code>, skrip AdSense, <code>pub-...</code>, atau <code>ca-pub-...</code>.
+                  </p>
+                </div>
+
+                {/* Live Generated Meta Tag Preview */}
+                {(() => {
+                  const detectedPubId = extractAdsensePublisherId(siteForm.adsensePublisherId);
+                  const metaHtml = buildAdsenseMetaTagHtml(detectedPubId);
+                  if (!metaHtml) return null;
+                  return (
+                    <div className="surface-inset rounded-2xl p-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                          Meta Tag AdSense Otomatis (Terpasang di &lt;head&gt;)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onCopyText(metaHtml, 'Meta Tag AdSense Disalin')}
+                          className="btn-tactile min-h-0 px-2.5 py-1 rounded-lg text-[10px] font-extrabold"
+                        >
+                          Salin Meta Tag
+                        </button>
+                      </div>
+                      <code className="block text-[11px] font-mono break-all select-all">
+                        {metaHtml}
+                      </code>
+                    </div>
+                  );
+                })()}
+
+                {/* Editable & Auto-Synced ads.txt */}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
+                      Isi File <code>/ads.txt</code> (Otomatis Terisi &amp; Dapat Diedit)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {extractAdsensePublisherId(siteForm.adsensePublisherId) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pubId = extractAdsensePublisherId(siteForm.adsensePublisherId);
+                            if (!pubId) return;
+                            setSiteForm((prev) => ({
+                              ...prev,
+                              adsTxtContent: syncAdsTxtWithPublisherId(prev.adsTxtContent || '', pubId),
+                            }));
+                            onShowToast(
+                              'ads.txt Disinkronkan',
+                              `Baris ${buildDefaultAdsTxtLine(pubId)} siap disimpan.`
+                            );
+                          }}
+                          className="btn-tactile min-h-0 px-2.5 py-1 rounded-lg text-[10px] font-extrabold"
+                        >
+                          Sinkronkan Otomatis
+                        </button>
+                      )}
+                      <a
+                        href="/ads.txt"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-extrabold underline"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        Buka /ads.txt ↗
+                      </a>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={siteForm.adsTxtContent || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const detectedFromTxt = extractAdsensePublisherId(val);
+                      setSiteForm((prev) => ({
+                        ...prev,
+                        adsTxtContent: val,
+                        adsensePublisherId: prev.adsensePublisherId || detectedFromTxt,
+                      }));
+                    }}
+                    placeholder="google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0"
+                    className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono leading-relaxed"
+                  />
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Jika Anda menempel isi <code>ads.txt</code> di sini, Publisher ID &amp; meta tag di atas juga akan otomatis terisi.
+                  </p>
                 </div>
               </div>
 
@@ -2440,7 +2565,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   disabled={savingSeo}
                   className="btn-cta px-5 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
                 >
-                  {savingSeo ? 'Menyimpan...' : 'Simpan Pengaturan SEO & AdSense'}
+                  {savingSeo ? 'Menyimpan...' : 'Simpan Pengaturan SEO, Meta & ads.txt'}
                 </button>
               </div>
             </section>

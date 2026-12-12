@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
@@ -76,6 +77,13 @@ import {
   validateAndMergeDonationSettings,
 } from './src/utils/donation.ts';
 import { validateAndMergeChatSettings } from './src/utils/chatSettings.ts';
+import {
+  extractAdsensePublisherId,
+  injectAdsenseIntoHtml,
+  resolveAdsTxtContent,
+  sanitizeAdsTxtContent,
+  syncAdsTxtWithPublisherId,
+} from './src/utils/adsense.ts';
 
 dotenv.config();
 
@@ -409,12 +417,40 @@ function validateAndMergeSiteSettings(
     }
     next.googleAnalyticsId = raw;
   }
+  let explicitPubIdProvided = false;
   if (input.adsensePublisherId !== undefined) {
-    const raw = typeof input.adsensePublisherId === 'string' ? input.adsensePublisherId.trim().toLowerCase() : '';
-    if (raw && !/^ca-pub-\d{10,20}$/.test(raw)) {
-      return { error: 'Format Google AdSense Publisher ID harus seperti ca-pub-1234567890123456.' };
+    explicitPubIdProvided = true;
+    const raw = typeof input.adsensePublisherId === 'string' ? input.adsensePublisherId.trim() : '';
+    if (raw) {
+      const detected = extractAdsensePublisherId(raw);
+      if (!detected) {
+        return {
+          error:
+            'Kode AdSense tidak dikenali. Tempel Publisher ID (ca-pub-...), meta tag google-adsense-account, atau baris ads.txt yang valid.',
+        };
+      }
+      next.adsensePublisherId = detected;
+    } else {
+      next.adsensePublisherId = '';
     }
-    next.adsensePublisherId = raw;
+  }
+  if (input.adsTxtContent !== undefined) {
+    const cleanAdsTxt = sanitizeAdsTxtContent(input.adsTxtContent);
+    next.adsTxtContent = cleanAdsTxt;
+    if (!next.adsensePublisherId && cleanAdsTxt) {
+      const detectedFromTxt = extractAdsensePublisherId(cleanAdsTxt);
+      if (detectedFromTxt) {
+        next.adsensePublisherId = detectedFromTxt;
+      }
+    }
+  }
+  if (next.adsensePublisherId) {
+    if (explicitPubIdProvided || !sanitizeAdsTxtContent(next.adsTxtContent)) {
+      next.adsTxtContent = syncAdsTxtWithPublisherId(
+        next.adsTxtContent || '',
+        next.adsensePublisherId
+      );
+    }
   }
   if (input.adsenseEnabled !== undefined) {
     next.adsenseEnabled = Boolean(input.adsenseEnabled);
@@ -3400,6 +3436,17 @@ async function startServer() {
   );
 
   const port = Number(process.env['PORT'] || 3000);
+  // Dynamic ads.txt served from saved Admin Panel SiteSettings (auto-synced with AdSense Publisher ID)
+  app.get('/ads.txt', (_req, res) => {
+    const store = loadStore();
+    const content = resolveAdsTxtContent(store.siteSettings || DEFAULT_SITE_SETTINGS);
+    res
+      .status(200)
+      .setHeader('Content-Type', 'text/plain; charset=utf-8')
+      .setHeader('Cache-Control', 'public, max-age=300')
+      .send(content);
+  });
+
   if (process.env['NODE_ENV'] !== 'production') {
     const vite = await createViteServer({
       server: {
@@ -3437,12 +3484,50 @@ async function startServer() {
         next(err);
       }
     });
+    // Server-side inject AdSense meta tag into HTML documents in dev mode as well
+    app.use(async (req, res, next) => {
+      const accept = String(req.headers.accept || '');
+      const isHtmlRoute =
+        req.method === 'GET' &&
+        accept.includes('text/html') &&
+        !req.path.startsWith('/api/') &&
+        !req.path.startsWith('/@') &&
+        !req.path.startsWith('/src/') &&
+        !req.path.startsWith('/node_modules/') &&
+        !req.path.includes('.');
+      if (!isHtmlRoute) {
+        next();
+        return;
+      }
+      try {
+        const rawHtml = fs.readFileSync(path.resolve('index.html'), 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const store = loadStore();
+        const finalHtml = injectAdsenseIntoHtml(
+          transformed,
+          store.siteSettings || DEFAULT_SITE_SETTINGS
+        );
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(finalHtml);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve('dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { index: false }));
     app.get(/.*/, (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      try {
+        const rawHtml = fs.readFileSync(path.join(distPath, 'index.html'), 'utf8');
+        const store = loadStore();
+        const finalHtml = injectAdsenseIntoHtml(
+          rawHtml,
+          store.siteSettings || DEFAULT_SITE_SETTINGS
+        );
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(finalHtml);
+      } catch {
+        res.sendFile(path.join(distPath, 'index.html'));
+      }
     });
   }
 

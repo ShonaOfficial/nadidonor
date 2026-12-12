@@ -34,6 +34,13 @@ import {
   validateAndMergeDonationSettings,
 } from '../src/utils/donation';
 import { validateAndMergeChatSettings } from '../src/utils/chatSettings';
+import {
+  extractAdsensePublisherId,
+  injectAdsenseIntoHtml,
+  resolveAdsTxtContent,
+  sanitizeAdsTxtContent,
+  syncAdsTxtWithPublisherId,
+} from '../src/utils/adsense';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -720,12 +727,40 @@ function validateAndMergeSiteSettings(
     }
     next.googleAnalyticsId = raw;
   }
+  let explicitPubIdProvided = false;
   if (input.adsensePublisherId !== undefined) {
-    const raw = typeof input.adsensePublisherId === 'string' ? input.adsensePublisherId.trim().toLowerCase() : '';
-    if (raw && !/^ca-pub-\d{10,20}$/.test(raw)) {
-      return { error: 'Format Google AdSense Publisher ID harus seperti ca-pub-1234567890123456.' };
+    explicitPubIdProvided = true;
+    const raw = typeof input.adsensePublisherId === 'string' ? input.adsensePublisherId.trim() : '';
+    if (raw) {
+      const detected = extractAdsensePublisherId(raw);
+      if (!detected) {
+        return {
+          error:
+            'Kode AdSense tidak dikenali. Tempel Publisher ID (ca-pub-...), meta tag google-adsense-account, atau baris ads.txt yang valid.',
+        };
+      }
+      next.adsensePublisherId = detected;
+    } else {
+      next.adsensePublisherId = '';
     }
-    next.adsensePublisherId = raw;
+  }
+  if (input.adsTxtContent !== undefined) {
+    const cleanAdsTxt = sanitizeAdsTxtContent(input.adsTxtContent);
+    next.adsTxtContent = cleanAdsTxt;
+    if (!next.adsensePublisherId && cleanAdsTxt) {
+      const detectedFromTxt = extractAdsensePublisherId(cleanAdsTxt);
+      if (detectedFromTxt) {
+        next.adsensePublisherId = detectedFromTxt;
+      }
+    }
+  }
+  if (next.adsensePublisherId) {
+    if (explicitPubIdProvided || !sanitizeAdsTxtContent(next.adsTxtContent)) {
+      next.adsTxtContent = syncAdsTxtWithPublisherId(
+        next.adsTxtContent || '',
+        next.adsensePublisherId
+      );
+    }
   }
   if (input.adsenseEnabled !== undefined) {
     next.adsenseEnabled = Boolean(input.adsenseEnabled);
@@ -1056,12 +1091,45 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const pathname = url.pathname;
   const method = request.method.toUpperCase();
 
+  // Serve dynamic /ads.txt directly from saved SiteSettings
+  if (method === 'GET' && pathname === '/ads.txt') {
+    const saved = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
+    const body = resolveAdsTxtContent({ ...DEFAULT_SITE_SETTINGS, ...saved });
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+      },
+    });
+  }
+
   // Pass through all non-API & non-OAuth-callback static assets to Cloudflare Pages
+  // while injecting AdSense meta tag into HTML documents so crawlers see it immediately
   const isApi = pathname.startsWith('/api/');
   const isGoogleCallback =
     pathname === '/auth/callback/google' || pathname === '/auth/callback/google/';
   if (!isApi && !isGoogleCallback) {
-    return env.ASSETS.fetch(request);
+    const assetRes = await env.ASSETS.fetch(request);
+    const contentType = assetRes.headers.get('content-type') || '';
+    if (method === 'GET' && contentType.includes('text/html')) {
+      try {
+        const saved = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
+        const merged = { ...DEFAULT_SITE_SETTINGS, ...saved };
+        const rawHtml = await assetRes.text();
+        const patchedHtml = injectAdsenseIntoHtml(rawHtml, merged);
+        const headers = new Headers(assetRes.headers);
+        headers.delete('content-length');
+        return new Response(patchedHtml, {
+          status: assetRes.status,
+          statusText: assetRes.statusText,
+          headers,
+        });
+      } catch {
+        return assetRes;
+      }
+    }
+    return assetRes;
   }
 
   // Origin check for mutating API routes

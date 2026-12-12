@@ -185,6 +185,7 @@ export interface SiteSettings {
   googleAnalyticsId: string;
   adsensePublisherId: string;
   adsenseEnabled: boolean;
+  adsTxtContent?: string;
   showStockMonitor?: boolean;
   updatedAt?: string;
 }
