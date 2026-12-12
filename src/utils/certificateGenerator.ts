@@ -11,7 +11,57 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+async function ensureCertificateFontsLoaded(): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  try {
+    await Promise.allSettled([
+      document.fonts.load('600 84px "Fraunces"'),
+      document.fonts.load('700 84px "Fraunces"'),
+      document.fonts.load('italic 600 34px "Fraunces"'),
+      document.fonts.load('400 26px "Plus Jakarta Sans"'),
+      document.fonts.load('500 26px "Plus Jakarta Sans"'),
+      document.fonts.load('600 26px "Plus Jakarta Sans"'),
+      document.fonts.load('700 26px "Plus Jakarta Sans"'),
+      document.fonts.load('600 22px "JetBrains Mono"'),
+    ]);
+    await document.fonts.ready;
+  } catch {
+    // fallback gracefully if FontFaceSet rejects
+  }
+}
+
+/**
+ * Draw tracked (letter-spaced) text centered or left-aligned on Canvas 2D.
+ */
+function fillTrackedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  letterSpacing: number,
+  align: 'center' | 'left' | 'right' = 'center'
+): void {
+  const chars = Array.from(text);
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const totalWidth =
+    widths.reduce((sum, w) => sum + w, 0) + Math.max(0, chars.length - 1) * letterSpacing;
+
+  let cursorX = x;
+  if (align === 'center') cursorX = x - totalWidth / 2;
+  else if (align === 'right') cursorX = x - totalWidth;
+
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = 'left';
+  for (let i = 0; i < chars.length; i++) {
+    ctx.fillText(chars[i], cursorX, y);
+    cursorX += widths[i] + letterSpacing;
+  }
+  ctx.textAlign = prevAlign;
+}
+
 export async function generateCertificateDataUrl(donor: Donor): Promise<string> {
+  await ensureCertificateFontsLoaded();
+
   const W = 1754;
   const H = 1240;
   const canvas = document.createElement('canvas');
@@ -25,164 +75,248 @@ export async function generateCertificateDataUrl(donor: Donor): Promise<string> 
   const livesSaved = count * 3;
   const issuedDate = formatDateID(new Date().toISOString().split('T')[0]);
 
-  // Ivory parchment paper base
+  const DISPLAY_SERIF = '"Fraunces", Georgia, "Times New Roman", serif';
+  const MODERN_SANS = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+  const MONO_FONT = '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
+
+  // 1. Archival warm alabaster gallery surface
   const paper = ctx.createLinearGradient(0, 0, W, H);
-  paper.addColorStop(0, '#fffdf9');
-  paper.addColorStop(0.5, '#ffffff');
-  paper.addColorStop(1, '#fff5f7');
+  paper.addColorStop(0, '#FDFCFA');
+  paper.addColorStop(0.55, '#FFFFFF');
+  paper.addColorStop(1, '#FBF7F6');
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, W, H);
 
-  // Outer crimson frame
-  ctx.strokeStyle = '#be123c';
-  ctx.lineWidth = 14;
-  ctx.strokeRect(42, 42, W - 84, H - 84);
+  // Subtle architectural corner glow (very restrained, editorial)
+  const topGlow = ctx.createRadialGradient(W * 0.5, 0, 20, W * 0.5, 0, 720);
+  topGlow.addColorStop(0, 'rgba(190, 18, 60, 0.045)');
+  topGlow.addColorStop(1, 'rgba(190, 18, 60, 0)');
+  ctx.fillStyle = topGlow;
+  ctx.fillRect(0, 0, W, 520);
 
-  // Inner gold hairline border
-  ctx.strokeStyle = '#d97706';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(66, 66, W - 132, H - 132);
+  // 2. Refined double-hairline architectural frame (modern institutional aesthetic)
+  ctx.strokeStyle = '#E5DFD7';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(48, 48, W - 96, H - 96);
 
-  // Corner decorative accents
-  const cornerLen = 48;
-  ctx.strokeStyle = '#be123c';
-  ctx.lineWidth = 6;
+  ctx.strokeStyle = 'rgba(190, 18, 60, 0.28)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(64, 64, W - 128, H - 128);
+
+  // Top & bottom subtle crimson signature bars (minimalist focal accent)
+  ctx.fillStyle = '#BE123C';
+  ctx.fillRect(W / 2 - 120, 48, 240, 5);
+  ctx.fillRect(W / 2 - 72, H - 53, 144, 5);
+
+  // Minimalist geometric corner ticks
+  const tick = 26;
+  ctx.strokeStyle = '#BE123C';
+  ctx.lineWidth = 2.5;
   const corners = [
-    [82, 82, 1, 1],
-    [W - 82, 82, -1, 1],
-    [82, H - 82, 1, -1],
-    [W - 82, H - 82, -1, -1],
+    [64, 64, 1, 1],
+    [W - 64, 64, -1, 1],
+    [64, H - 64, 1, -1],
+    [W - 64, H - 64, -1, -1],
   ];
   corners.forEach(([cx, cy, dx, dy]) => {
     ctx.beginPath();
-    ctx.moveTo(cx, cy + dy * cornerLen);
+    ctx.moveTo(cx, cy + dy * tick);
     ctx.lineTo(cx, cy);
-    ctx.lineTo(cx + dx * cornerLen, cy);
+    ctx.lineTo(cx + dx * tick, cy);
     ctx.stroke();
   });
 
-  // Top Header Ribbon
-  ctx.fillStyle = '#e11d48';
-  ctx.font = '800 30px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('NADIDONOR INDONESIA · JARINGAN DONOR DARAH SUKARELA', W / 2, 160);
+  // 3. Top Institutional Header Strip
+  ctx.fillStyle = '#78716C';
+  ctx.font = `600 17px ${MONO_FONT}`;
+  fillTrackedText(ctx, `NO. SERI · ${donor.id}`, 120, 122, 1.8, 'left');
 
-  ctx.fillStyle = '#0f172a';
-  ctx.font = '800 72px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('SERTIFIKAT APRESIASI', W / 2, 250);
+  ctx.fillStyle = '#78716C';
+  ctx.font = `600 17px ${MONO_FONT}`;
+  fillTrackedText(ctx, `GOL. DARAH · ${donor.bloodType}`, W - 120, 122, 1.8, 'right');
 
-  ctx.fillStyle = '#b45309';
-  ctx.font = '800 26px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(`PENGHARGAAN PENDONOR DARAH · ${milestone.tier.toUpperCase()}`, W / 2, 304);
-
-  // Decorative divider
-  ctx.strokeStyle = 'rgba(190, 18, 60, 0.25)';
-  ctx.lineWidth = 2;
+  // Minimalist crimson droplet emblem centered above title
+  ctx.save();
+  ctx.translate(W / 2, 146);
+  ctx.fillStyle = '#BE123C';
   ctx.beginPath();
-  ctx.moveTo(W / 2 - 280, 344);
-  ctx.lineTo(W / 2 + 280, 344);
-  ctx.stroke();
+  ctx.moveTo(0, -24);
+  ctx.bezierCurveTo(15, -4, 19, 8, 19, 14);
+  ctx.arc(0, 14, 19, 0, Math.PI, false);
+  ctx.bezierCurveTo(-19, 8, -15, -4, 0, -24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 
-  // Recipient block
-  ctx.fillStyle = '#475569';
-  ctx.font = '600 26px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('Diberikan dengan penuh rasa hormat dan terima kasih kepada:', W / 2, 412);
+  // Organization kicker
+  ctx.fillStyle = '#BE123C';
+  ctx.font = `700 20px ${MODERN_SANS}`;
+  fillTrackedText(ctx, 'NADIDONOR INDONESIA  ·  JARINGAN DONOR DARAH SUKARELA', W / 2, 208, 4.2, 'center');
 
-  ctx.fillStyle = '#be123c';
-  ctx.font = '800 68px "Plus Jakarta Sans", system-ui, sans-serif';
-  const nameText = donor.name.length > 32 ? `${donor.name.slice(0, 31)}…` : donor.name;
-  ctx.fillText(nameText, W / 2, 512);
+  // 4. Main Display Title in Modern Editorial Serif (Fraunces)
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#1C1917';
+  ctx.font = `600 84px ${DISPLAY_SERIF}`;
+  ctx.fillText('Sertifikat Apresiasi', W / 2, 304);
 
-  ctx.fillStyle = '#334155';
-  ctx.font = '700 24px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(
-    `ID Pendonor: ${donor.id}  ·  Golongan Darah: ${donor.bloodType}  ·  Domisili: ${donor.city}`,
+  // Clean gold/bronze tier subtitle
+  ctx.fillStyle = '#92400E';
+  ctx.font = `600 20px ${MODERN_SANS}`;
+  fillTrackedText(
+    ctx,
+    `PENGHARGAAN PENDONOR DARAH  ·  TINGKAT ${milestone.tier.toUpperCase()}`,
     W / 2,
-    566
+    350,
+    3.6,
+    'center'
   );
 
-  // Citation copy
-  ctx.fillStyle = '#334155';
-  ctx.font = '500 26px "Plus Jakarta Sans", system-ui, sans-serif';
+  // Fine hairline editorial rule with center diamond
+  ctx.strokeStyle = '#D6CEBE';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - 260, 388);
+  ctx.lineTo(W / 2 - 16, 388);
+  ctx.moveTo(W / 2 + 16, 388);
+  ctx.lineTo(W / 2 + 260, 388);
+  ctx.stroke();
+
+  ctx.fillStyle = '#BE123C';
+  ctx.beginPath();
+  ctx.moveTo(W / 2, 381);
+  ctx.lineTo(W / 2 + 7, 388);
+  ctx.lineTo(W / 2, 395);
+  ctx.lineTo(W / 2 - 7, 388);
+  ctx.closePath();
+  ctx.fill();
+
+  // 5. Recipient Presentation Block
+  ctx.fillStyle = '#57534E';
+  ctx.font = `500 24px ${MODERN_SANS}`;
+  ctx.fillText('Diberikan dengan penuh hormat dan apresiasi kepada', W / 2, 448);
+
+  // Recipient Name in bold contemporary serif (scales gracefully for long names)
+  const rawName = (donor.name || 'Pendonor Sukarela').trim();
+  const dispName = rawName.length > 34 ? `${rawName.slice(0, 33)}…` : rawName;
+  const nameSize = dispName.length > 24 ? 64 : dispName.length > 18 ? 74 : 84;
+  ctx.fillStyle = '#BE123C';
+  ctx.font = `600 ${nameSize}px ${DISPLAY_SERIF}`;
+  ctx.fillText(dispName, W / 2, 542);
+
+  // Subtle signature underline beneath name
+  const nameWidth = Math.min(680, Math.max(260, ctx.measureText(dispName).width + 48));
+  ctx.strokeStyle = 'rgba(190, 18, 60, 0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - nameWidth / 2, 566);
+  ctx.lineTo(W / 2 + nameWidth / 2, 566);
+  ctx.stroke();
+
+  // Unboxed clean metadata line
+  ctx.fillStyle = '#57534E';
+  ctx.font = `500 20px ${MONO_FONT}`;
+  ctx.fillText(`${donor.id}   ·   Golongan Darah ${donor.bloodType}   ·   ${donor.city}`, W / 2, 608);
+
+  // 6. Citation Prose (clean, airy reading measure)
+  ctx.fillStyle = '#292524';
+  ctx.font = `400 25px ${MODERN_SANS}`;
   ctx.fillText(
-    `Atas dedikasi kemanusiaan dan kontribusi nyata sebagai ${milestone.title}`,
+    `Atas dedikasi kemanusiaan dan kontribusi nyata sebagai ${milestone.title},`,
     W / 2,
-    648
+    676
   );
   ctx.fillText(
     `dengan total ${count} kali donor darah sukarela yang diperkirakan telah membantu menyelamatkan hingga ${livesSaved} nyawa.`,
     W / 2,
-    690
+    716
   );
 
-  // 3 Stat Highlight Boxes
-  const boxW = 340;
-  const boxH = 128;
-  const boxGap = 36;
-  const startX = (W - (boxW * 3 + boxGap * 2)) / 2;
-  const boxY = 754;
-  const boxes = [
-    { label: 'TOTAL KONTRIBUSI', value: `${count} Kantong Darah`, color: '#be123c' },
-    { label: 'ESTIMASI DAMPAK', value: `${livesSaved} Nyawa Terbantu`, color: '#047857' },
-    { label: 'PREDIKAT RELAWAN', value: milestone.title, color: '#b45309' },
+  // 7. Modern Editorial 3-Column Metrics Strip (clean hairline rules, zero clunky grey boxes)
+  const stripY = 774;
+  const stripH = 128;
+  const stripW = 1180;
+  const stripX = (W - stripW) / 2;
+
+  ctx.strokeStyle = '#E7E2DA';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(stripX, stripY);
+  ctx.lineTo(stripX + stripW, stripY);
+  ctx.moveTo(stripX, stripY + stripH);
+  ctx.lineTo(stripX + stripW, stripY + stripH);
+  ctx.stroke();
+
+  const metrics = [
+    { label: 'TOTAL KONTRIBUSI', value: `${count} Kantong Darah`, color: '#BE123C' },
+    { label: 'ESTIMASI DAMPAK', value: `${livesSaved} Nyawa Terbantu`, color: '#0F766E' },
+    { label: 'PREDIKAT RELAWAN', value: milestone.title, color: '#92400E' },
   ];
 
-  boxes.forEach((b, i) => {
-    const bx = startX + i * (boxW + boxGap);
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(bx, boxY, boxW, boxH, 20);
-    ctx.fill();
-    ctx.stroke();
+  const colW = stripW / 3;
+  metrics.forEach((m, i) => {
+    const cx = stripX + colW * i + colW / 2;
+    if (i > 0) {
+      ctx.strokeStyle = '#E7E2DA';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(stripX + colW * i, stripY + 24);
+      ctx.lineTo(stripX + colW * i, stripY + stripH - 24);
+      ctx.stroke();
+    }
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = '800 17px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(b.label, bx + boxW / 2, boxY + 42);
+    ctx.fillStyle = '#78716C';
+    ctx.font = `700 15px ${MODERN_SANS}`;
+    fillTrackedText(ctx, m.label, cx, stripY + 42, 2.4, 'center');
 
-    ctx.fillStyle = b.color;
-    ctx.font = '800 28px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(b.value, bx + boxW / 2, boxY + 92);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = m.color;
+    ctx.font = `600 32px ${DISPLAY_SERIF}`;
+    ctx.fillText(m.value, cx, stripY + 94);
   });
 
-  // Footer: Issue Date, Signature, and QR Verification
-  const footY = 980;
+  // 8. Institutional Footer: Issue Date | Signature Lockup | QR Verification
+  const footY = 992;
+
+  // Left: Date & Verification URL
+  ctx.fillStyle = '#78716C';
+  ctx.font = `700 15px ${MODERN_SANS}`;
+  fillTrackedText(ctx, 'TANGGAL PENERBITAN', 136, footY, 2.2, 'left');
+
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#64748b';
-  ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('TANGGAL PENERBITAN', 140, footY);
-  ctx.fillStyle = '#0f172a';
-  ctx.font = '800 26px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(issuedDate, 140, footY + 38);
-  ctx.fillStyle = '#64748b';
-  ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('Verifikasi resmi: https://nadidonor.my.id', 140, footY + 76);
+  ctx.fillStyle = '#1C1917';
+  ctx.font = `600 28px ${DISPLAY_SERIF}`;
+  ctx.fillText(issuedDate, 136, footY + 42);
 
-  // Center Seal
+  ctx.fillStyle = '#78716C';
+  ctx.font = `500 16px ${MONO_FONT}`;
+  ctx.fillText('https://nadidonor.my.id', 136, footY + 78);
+
+  // Center: Refined Italic Editorial Signature
   ctx.textAlign = 'center';
-  ctx.strokeStyle = '#be123c';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(W / 2 - 180, footY + 56);
-  ctx.lineTo(W / 2 + 180, footY + 56);
-  ctx.stroke();
-  ctx.fillStyle = '#be123c';
-  ctx.font = '800 28px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('NadiDonor Indonesia', W / 2, footY + 38);
-  ctx.fillStyle = '#475569';
-  ctx.font = '700 19px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('Koordinator Jaringan Pendonor Digital', W / 2, footY + 90);
+  ctx.fillStyle = '#BE123C';
+  ctx.font = `italic 600 38px ${DISPLAY_SERIF}`;
+  ctx.fillText('NadiDonor Indonesia', W / 2, footY + 34);
 
-  // Right QR Verification Box
-  const qrSize = 148;
-  const qrX = W - 140 - qrSize;
-  const qrY = footY - 36;
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#D6CEBE';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(qrX, qrY, qrSize, qrSize, 16);
+  ctx.moveTo(W / 2 - 190, footY + 56);
+  ctx.lineTo(W / 2 + 190, footY + 56);
+  ctx.stroke();
+
+  ctx.fillStyle = '#57534E';
+  ctx.font = `600 16px ${MODERN_SANS}`;
+  fillTrackedText(ctx, 'KOORDINATOR JARINGAN PENDONOR DIGITAL', W / 2, footY + 86, 1.8, 'center');
+
+  // Right: Crisp Hairline QR Verification Box
+  const qrSize = 142;
+  const qrX = W - 136 - qrSize;
+  const qrY = footY - 38;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#D6CEBE';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(qrX, qrY, qrSize, qrSize, 12);
   ctx.fill();
   ctx.stroke();
 
@@ -200,7 +334,7 @@ export async function generateCertificateDataUrl(donor: Donor): Promise<string> 
   if (!drewQr) {
     const matrix = generateQRMatrix(qrPayload);
     const cell = (qrSize - 16) / matrix.length;
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#1C1917';
     for (let r = 0; r < matrix.length; r++) {
       for (let c = 0; c < matrix.length; c++) {
         if (matrix[r][c] === 1) {
@@ -215,10 +349,9 @@ export async function generateCertificateDataUrl(donor: Donor): Promise<string> 
     }
   }
 
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#64748b';
-  ctx.font = '700 14px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('QR VERIFIKASI', qrX + qrSize / 2, qrY + qrSize + 22);
+  ctx.fillStyle = '#78716C';
+  ctx.font = `600 13px ${MONO_FONT}`;
+  fillTrackedText(ctx, 'QR VERIFIKASI', qrX + qrSize / 2, qrY + qrSize + 24, 1.6, 'center');
   ctx.textAlign = 'left';
 
   return canvas.toDataURL('image/png');

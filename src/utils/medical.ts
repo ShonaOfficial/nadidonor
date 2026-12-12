@@ -107,8 +107,70 @@ export function generateQRMatrix(seed: string): number[][] {
   return grid;
 }
 
+export const VALID_CARD_SKINS: CardSkin[] = [
+  'sync',
+  'crimson',
+  'obsidian',
+  'platinum',
+  'emerald',
+  'sapphire',
+  'gold',
+];
+
+export interface CardSkinOption {
+  id: CardSkin;
+  label: string;
+  tagline: string;
+  swatch: string;
+}
+
+export const CARD_SKIN_OPTIONS: CardSkinOption[] = [
+  {
+    id: 'sync',
+    label: 'Ikuti Tema',
+    tagline: 'Selaras tema aplikasi',
+    swatch: 'linear-gradient(135deg, #e11d48 0%, #334155 55%, #070913 100%)',
+  },
+  {
+    id: 'crimson',
+    label: 'Crimson Royal',
+    tagline: 'Merah rubi klasik',
+    swatch: 'linear-gradient(135deg, #e11d48 0%, #be123c 55%, #881337 100%)',
+  },
+  {
+    id: 'obsidian',
+    label: 'Obsidian Neon',
+    tagline: 'Gelap elegan futuristik',
+    swatch: 'linear-gradient(135deg, #070913 0%, #131b36 55%, #3b0a24 100%)',
+  },
+  {
+    id: 'platinum',
+    label: 'Platinum Slate',
+    tagline: 'Metalik minimalis modern',
+    swatch: 'linear-gradient(135deg, #1e293b 0%, #334155 55%, #0f172a 100%)',
+  },
+  {
+    id: 'emerald',
+    label: 'Emerald Pulse',
+    tagline: 'Hijau zamrud medis',
+    swatch: 'linear-gradient(135deg, #047857 0%, #065f46 55%, #022c22 100%)',
+  },
+  {
+    id: 'sapphire',
+    label: 'Sapphire Aurora',
+    tagline: 'Biru safir eksekutif',
+    swatch: 'linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 55%, #0f172a 100%)',
+  },
+  {
+    id: 'gold',
+    label: 'Amber Prestige',
+    tagline: 'Emas kehormatan premium',
+    swatch: 'linear-gradient(135deg, #b45309 0%, #92400e 55%, #451a03 100%)',
+  },
+];
+
 export function resolveCardSkinPalette(cardSkin: CardSkin, appTheme: ThemeMode) {
-  const active =
+  const active: Exclude<CardSkin, 'sync'> =
     cardSkin === 'sync'
       ? appTheme === 'neon'
         ? 'obsidian'
@@ -119,24 +181,60 @@ export function resolveCardSkinPalette(cardSkin: CardSkin, appTheme: ThemeMode) 
 
   if (active === 'obsidian') {
     return {
-      bg: 'linear-gradient(135deg, #070913 0%, #131b36 55%, #2d0b1e 100%)',
+      key: 'obsidian' as const,
+      bg: 'linear-gradient(135deg, #070913 0%, #131b36 55%, #3b0a24 100%)',
       c1: '#070913',
-      c2: '#2d0b1e',
+      c2: '#3b0a24',
+      bloodAccent: '#e11d48',
       label: 'Obsidian Neon',
     };
   }
   if (active === 'platinum') {
     return {
+      key: 'platinum' as const,
       bg: 'linear-gradient(135deg, #1e293b 0%, #334155 55%, #0f172a 100%)',
       c1: '#1e293b',
       c2: '#0f172a',
-      label: 'Platinum Soft',
+      bloodAccent: '#dc2626',
+      label: 'Platinum Slate',
+    };
+  }
+  if (active === 'emerald') {
+    return {
+      key: 'emerald' as const,
+      bg: 'linear-gradient(135deg, #047857 0%, #065f46 55%, #022c22 100%)',
+      c1: '#047857',
+      c2: '#022c22',
+      bloodAccent: '#047857',
+      label: 'Emerald Pulse',
+    };
+  }
+  if (active === 'sapphire') {
+    return {
+      key: 'sapphire' as const,
+      bg: 'linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 55%, #0f172a 100%)',
+      c1: '#1d4ed8',
+      c2: '#0f172a',
+      bloodAccent: '#1d4ed8',
+      label: 'Sapphire Aurora',
+    };
+  }
+  if (active === 'gold') {
+    return {
+      key: 'gold' as const,
+      bg: 'linear-gradient(135deg, #b45309 0%, #92400e 55%, #451a03 100%)',
+      c1: '#b45309',
+      c2: '#451a03',
+      bloodAccent: '#b45309',
+      label: 'Amber Prestige',
     };
   }
   return {
+    key: 'crimson' as const,
     bg: 'linear-gradient(135deg, #e11d48 0%, #be123c 55%, #881337 100%)',
     c1: '#e11d48',
     c2: '#881337',
+    bloodAccent: '#e11d48',
     label: 'Crimson Royal',
   };
 }
@@ -204,7 +302,7 @@ export async function exportDigitalCardPNG(
   ctx.textAlign = 'center';
   ctx.fillText('GOL. DARAH', W - 128, 80);
 
-  ctx.fillStyle = '#e11d48';
+  ctx.fillStyle = pal.bloodAccent || '#e11d48';
   ctx.font = '800 56px "Plus Jakarta Sans", sans-serif';
   ctx.fillText(donor.bloodType, W - 128, 144);
   ctx.textAlign = 'left';

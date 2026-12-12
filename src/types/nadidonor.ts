@@ -1,5 +1,5 @@
 export type ThemeMode = 'glass' | 'neon' | 'neumorph';
-export type CardSkin = 'sync' | 'crimson' | 'obsidian' | 'platinum';
+export type CardSkin = 'sync' | 'crimson' | 'obsidian' | 'platinum' | 'emerald' | 'sapphire' | 'gold';
 export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'acara' | 'obrolan' | 'donasi' | 'akun' | 'admin';
 
 export type AuthProvider = 'google' | 'email';
@@ -94,6 +94,7 @@ export interface Donor {
   donorAvailable?: boolean;
   donorUnavailableReason?: string;
   hideOnLeaderboard?: boolean;
+  cardSkin?: CardSkin;
   donations?: DonationRecord[];
 }
 

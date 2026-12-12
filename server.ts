@@ -1713,6 +1713,7 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
     donorAvailable: boolean;
     donorUnavailableReason: string;
     hideOnLeaderboard: boolean;
+    cardSkin: string;
     recordDonationToday: boolean;
     recordDonation: boolean;
     donationDate: string;
@@ -1770,6 +1771,14 @@ app.patch('/api/donors/:id', requireOriginForMutation, requireAuth, (req, res) =
     }
     if (typeof b.hideOnLeaderboard === 'boolean') {
       donor.hideOnLeaderboard = b.hideOnLeaderboard;
+    }
+    if (
+      typeof b.cardSkin === 'string' &&
+      (['sync', 'crimson', 'obsidian', 'platinum', 'emerald', 'sapphire', 'gold'] as const).includes(
+        b.cardSkin as 'sync' | 'crimson' | 'obsidian' | 'platinum' | 'emerald' | 'sapphire' | 'gold'
+      )
+    ) {
+      donor.cardSkin = b.cardSkin as Donor['cardSkin'];
     }
     syncDonorToOwnerUser(store, donor);
   }

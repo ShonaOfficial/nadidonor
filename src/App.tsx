@@ -648,6 +648,35 @@ export default function App() {
     }
   };
 
+  const handleSaveDonorCardSkin = async (donorId: string, nextSkin: CardSkin): Promise<boolean> => {
+    if (!currentUser) {
+      showToast('Silakan Masuk', 'Masuk akun terlebih dahulu untuk menyimpan gaya Kartu Digital Anda.', true);
+      openAuthModal('login');
+      return false;
+    }
+    try {
+      const resp = await fetch(`/api/donors/${encodeURIComponent(donorId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ cardSkin: nextSkin }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { donor?: Donor; error?: string };
+      if (!resp.ok || !data.donor) {
+        showToast('Gagal Menyimpan Gaya Kartu', data.error || 'Akses ditolak atau data tidak valid.', true);
+        return false;
+      }
+      setDonors((prev) => prev.map((d) => (d.id === donorId ? { ...d, cardSkin: data.donor!.cardSkin } : d)));
+      setCardSkin(nextSkin);
+      await refreshPlatformData();
+      showToast('Desain Kartu Tersimpan', `Gaya kartu pilihan Anda kini tersimpan dan tampil otomatis untuk ${data.donor.name}.`);
+      return true;
+    } catch {
+      showToast('Koneksi Bermasalah', 'Gagal menyimpan desain kartu digital.', true);
+      return false;
+    }
+  };
+
   const handleToggleDonorAvailability = async (donor: Donor, nextAvailable: boolean) => {
     if (!currentUser) {
       showToast('Silakan Masuk', 'Masuk akun terlebih dahulu untuk mengubah status pendonor.', true);
@@ -1164,6 +1193,7 @@ export default function App() {
             onSelectDonor={setSelectedDonorId}
             cardSkin={cardSkin}
             onSetCardSkin={setCardSkin}
+            onSaveDonorCardSkin={handleSaveDonorCardSkin}
             appTheme={appTheme}
             onRecordDonationToday={handleRecordDonationToday}
             onCopyText={copyText}

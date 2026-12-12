@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { TRANSFUSION_RULES } from '../constants/nadidonor';
 import type { AuthUser, CardSkin, ChatSettings, Donor, SiteSettings, ThemeMode } from '../types/nadidonor';
 import type { StartChatPayload } from '../hooks/useDirectChat';
@@ -6,6 +6,7 @@ import {
   buildDonorQrPayload,
   calculateAge,
   calculateEligibility,
+  CARD_SKIN_OPTIONS,
   exportDigitalCardPNG,
   formatDateID,
   getDonorMilestone,
@@ -24,6 +25,7 @@ interface KartuViewProps {
   onSelectDonor: (id: string) => void;
   cardSkin: CardSkin;
   onSetCardSkin: (skin: CardSkin) => void;
+  onSaveDonorCardSkin?: (donorId: string, skin: CardSkin) => Promise<boolean>;
   appTheme: ThemeMode;
   onRecordDonationToday: (
     donorId: string,
@@ -41,13 +43,6 @@ interface KartuViewProps {
   onStartDirectChat: (payload: StartChatPayload) => void;
 }
 
-const SKIN_OPTIONS: { id: CardSkin; label: string }[] = [
-  { id: 'sync', label: 'Ikuti Tema' },
-  { id: 'crimson', label: 'Crimson Royal' },
-  { id: 'obsidian', label: 'Obsidian Neon' },
-  { id: 'platinum', label: 'Platinum Soft' },
-];
-
 export const KartuView: React.FC<KartuViewProps> = ({
   currentUser,
   donors,
@@ -55,6 +50,7 @@ export const KartuView: React.FC<KartuViewProps> = ({
   onSelectDonor,
   cardSkin,
   onSetCardSkin,
+  onSaveDonorCardSkin,
   appTheme,
   onRecordDonationToday,
   onCopyText,
@@ -69,6 +65,7 @@ export const KartuView: React.FC<KartuViewProps> = ({
   const isOnline = useOnlineStatus();
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [savingSkin, setSavingSkin] = useState(false);
   const [customDate, setCustomDate] = useState(todayStr);
   const [customLocation, setCustomLocation] = useState('UTD PMI Kabupaten Landak');
   const [customNote, setCustomNote] = useState('');
@@ -82,6 +79,15 @@ export const KartuView: React.FC<KartuViewProps> = ({
     [donors, selectedDonorId]
   );
 
+  // Sync displayed card skin with the selected donor's permanently saved preference
+  const savedDonorSkin: CardSkin = donor?.cardSkin || 'sync';
+  const [previewSkin, setPreviewSkin] = useState<CardSkin>(donor?.cardSkin || cardSkin || 'sync');
+
+  useEffect(() => {
+    if (!donor) return;
+    setPreviewSkin(donor.cardSkin || cardSkin || 'sync');
+  }, [donor?.id, donor?.cardSkin]);
+
   const qrPayload = useMemo(() => {
     if (!donor) return '';
     return buildDonorQrPayload(donor);
@@ -93,7 +99,10 @@ export const KartuView: React.FC<KartuViewProps> = ({
     Boolean(currentUser) &&
     (currentUser!.linkedDonorId === donor.id ||
       (Boolean(donor.ownerUserId) && donor.ownerUserId === currentUser!.id));
+  const isCreator = Boolean(currentUser && donor.createdByUserId && donor.createdByUserId === currentUser.id);
   const canRecordDonation = Boolean(currentUser && (currentUser.role === 'admin' || isOwner));
+  const canCustomizeCard = Boolean(currentUser && (currentUser.role === 'admin' || isOwner || isCreator));
+  const hasUnsavedSkinChange = previewSkin !== savedDonorSkin;
 
   const avatarSrc =
     donor.avatarUrl || (isOwner && currentUser?.avatarUrl ? currentUser.avatarUrl : '') || '';
@@ -108,13 +117,34 @@ export const KartuView: React.FC<KartuViewProps> = ({
   const nextEligibleDate = getNextEligibleDate(donor.lastDonorDate) || new Date();
   const age = calculateAge(donor.dob);
   const rules = TRANSFUSION_RULES[donor.bloodType] || TRANSFUSION_RULES['O+'];
-  const pal = resolveCardSkinPalette(cardSkin, appTheme);
+  const pal = resolveCardSkinPalette(previewSkin, appTheme);
+  const activeSkinOption =
+    CARD_SKIN_OPTIONS.find((opt) => opt.id === previewSkin) || CARD_SKIN_OPTIONS[0];
+  const savedSkinOption =
+    CARD_SKIN_OPTIONS.find((opt) => opt.id === savedDonorSkin) || CARD_SKIN_OPTIONS[0];
   const count = donor.donationCount || 0;
   const milestone = getDonorMilestone(count);
   const history = donor.donations || [];
 
+  const handleSelectSkinPreview = (next: CardSkin) => {
+    setPreviewSkin(next);
+    if (!canCustomizeCard) {
+      onSetCardSkin(next);
+    }
+  };
+
+  const handleSaveCardSkin = async () => {
+    if (!onSaveDonorCardSkin || !canCustomizeCard || savingSkin) return;
+    setSavingSkin(true);
+    try {
+      await onSaveDonorCardSkin(donor.id, previewSkin);
+    } finally {
+      setSavingSkin(false);
+    }
+  };
+
   const handleDownloadPNG = async () => {
-    await exportDigitalCardPNG({ ...donor, avatarUrl: avatarSrc }, cardSkin, appTheme);
+    await exportDigitalCardPNG({ ...donor, avatarUrl: avatarSrc }, previewSkin, appTheme);
     onShowToast('Kartu PNG Diunduh', `File Kartu-NadiDonor-${donor.id}.png siap digunakan.`);
   };
 
@@ -193,53 +223,104 @@ export const KartuView: React.FC<KartuViewProps> = ({
       <div className="grid grid-cols-1 desk:grid-cols-12 gap-5 items-start">
         {/* 3D Card Stage (7 cols on desktop) */}
         <div className="desk:col-span-7 surface-card rounded-3xl p-4 sm:p-7 flex flex-col items-center">
-          {/* Card Finish Selector & Flip Button */}
-          <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-5">
+          {/* Card Finish Selector, Save Action & Flip Button */}
+          <div className="w-full space-y-3 mb-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-xs font-extrabold block">Pilih Desain Kartu Digital</span>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {donor.cardSkin
+                    ? `Desain tersimpan: ${savedSkinOption.label}`
+                    : 'Default mengikuti tema aplikasi'}
+                  {hasUnsavedSkinChange ? ` · Pratinjau: ${activeSkinOption.label}` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {canCustomizeCard && onSaveDonorCardSkin && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveCardSkin()}
+                    disabled={!hasUnsavedSkinChange || savingSkin}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold min-h-[36px] whitespace-nowrap transition-opacity ${
+                      hasUnsavedSkinChange ? 'btn-cta' : 'btn-tactile opacity-75'
+                    }`}
+                  >
+                    {savingSkin
+                      ? 'Menyimpan...'
+                      : hasUnsavedSkinChange
+                        ? 'Simpan Desain Kartu'
+                        : 'Desain Tersimpan'}
+                  </button>
+                )}
+                {!canCustomizeCard && hasUnsavedSkinChange && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewSkin(savedDonorSkin)}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold btn-tactile min-h-[36px] whitespace-nowrap"
+                  >
+                    Desain Pemilik
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsFlipped((f) => !f)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px] flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <svg
+                    className="w-3.5 h-3.5"
+                    style={{ color: 'var(--accent)' }}
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                    />
+                  </svg>
+                  <span>Balik ({isFlipped ? 'Belakang' : 'Depan'})</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Visual Swatch Strip */}
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-bold mr-1" style={{ color: 'var(--text-muted)' }}>
-                Gaya:
-              </span>
-              {SKIN_OPTIONS.map((opt) => {
-                const active = cardSkin === opt.id;
+              {CARD_SKIN_OPTIONS.map((opt) => {
+                const active = previewSkin === opt.id;
+                const isSavedChoice = savedDonorSkin === opt.id && Boolean(donor.cardSkin);
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => onSetCardSkin(opt.id)}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px] whitespace-nowrap"
+                    onClick={() => handleSelectSkinPreview(opt.id)}
+                    title={`${opt.label} — ${opt.tagline}`}
+                    className="px-2.5 py-1.5 rounded-xl text-xs font-extrabold btn-tactile min-h-[38px] whitespace-nowrap flex items-center gap-2 transition-transform active:scale-[0.98]"
                     style={
                       active
                         ? { background: 'var(--accent)', color: '#ffffff', borderColor: 'var(--accent)' }
                         : undefined
                     }
                   >
-                    {opt.label}
+                    <span
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/60 shadow-xs"
+                      style={{ background: opt.swatch }}
+                    />
+                    <span>{opt.label}</span>
+                    {isSavedChoice && !active && (
+                      <span
+                        aria-label="Tersimpan"
+                        className="text-[10px] font-extrabold opacity-75"
+                      >
+                        ✓
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
-
-            <button
-              type="button"
-              onClick={() => setIsFlipped((f) => !f)}
-              className="px-3 py-1.5 rounded-lg text-xs font-extrabold btn-tactile min-h-[36px] flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <svg
-                className="w-3.5 h-3.5"
-                style={{ color: 'var(--accent)' }}
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                />
-              </svg>
-              <span>Balik ({isFlipped ? 'Belakang' : 'Depan'})</span>
-            </button>
           </div>
 
           {/* 3D Flippable ID Card */}
@@ -262,15 +343,15 @@ export const KartuView: React.FC<KartuViewProps> = ({
                   className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
                   style={{
                     background: 'linear-gradient(135deg, #e11d48 0%, #be123c 55%, #881337 100%)',
-                    opacity: pal.label === 'Crimson Royal' ? 1 : 0,
+                    opacity: pal.key === 'crimson' ? 1 : 0,
                   }}
                 />
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
                   style={{
-                    background: 'linear-gradient(135deg, #070913 0%, #131b36 55%, #2d0b1e 100%)',
-                    opacity: pal.label === 'Obsidian Neon' ? 1 : 0,
+                    background: 'linear-gradient(135deg, #070913 0%, #131b36 55%, #3b0a24 100%)',
+                    opacity: pal.key === 'obsidian' ? 1 : 0,
                   }}
                 />
                 <div
@@ -278,7 +359,31 @@ export const KartuView: React.FC<KartuViewProps> = ({
                   className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
                   style={{
                     background: 'linear-gradient(135deg, #1e293b 0%, #334155 55%, #0f172a 100%)',
-                    opacity: pal.label === 'Platinum Soft' ? 1 : 0,
+                    opacity: pal.key === 'platinum' ? 1 : 0,
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
+                  style={{
+                    background: 'linear-gradient(135deg, #047857 0%, #065f46 55%, #022c22 100%)',
+                    opacity: pal.key === 'emerald' ? 1 : 0,
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
+                  style={{
+                    background: 'linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 55%, #0f172a 100%)',
+                    opacity: pal.key === 'sapphire' ? 1 : 0,
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 transition-opacity duration-500 ease-out pointer-events-none"
+                  style={{
+                    background: 'linear-gradient(135deg, #b45309 0%, #92400e 55%, #451a03 100%)',
+                    opacity: pal.key === 'gold' ? 1 : 0,
                   }}
                 />
 
@@ -318,7 +423,10 @@ export const KartuView: React.FC<KartuViewProps> = ({
                       <span className="text-[8px] sm:text-[9px] font-extrabold uppercase tracking-wider text-slate-500 block leading-none">
                         Gol. Darah
                       </span>
-                      <span className="text-xl sm:text-2xl font-extrabold text-rose-600 tabular-nums leading-tight block mt-0.5">
+                      <span
+                        className="text-xl sm:text-2xl font-extrabold tabular-nums leading-tight block mt-0.5"
+                        style={{ color: pal.bloodAccent }}
+                      >
                         {donor.bloodType}
                       </span>
                     </div>
@@ -830,7 +938,10 @@ export const KartuView: React.FC<KartuViewProps> = ({
                     <span className="text-[6px] font-extrabold uppercase text-slate-500 block leading-none">
                       Gol. Darah
                     </span>
-                    <span className="text-sm font-extrabold text-rose-600 tabular-nums leading-tight block">
+                    <span
+                      className="text-sm font-extrabold tabular-nums leading-tight block"
+                      style={{ color: pal.bloodAccent }}
+                    >
                       {donor.bloodType}
                     </span>
                   </div>

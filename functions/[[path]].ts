@@ -3374,6 +3374,15 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           if (typeof (b as { hideOnLeaderboard?: unknown }).hideOnLeaderboard === 'boolean') {
             donor.hideOnLeaderboard = Boolean((b as { hideOnLeaderboard?: unknown }).hideOnLeaderboard);
           }
+          const rawCardSkin = (b as { cardSkin?: unknown }).cardSkin;
+          if (
+            typeof rawCardSkin === 'string' &&
+            (['sync', 'crimson', 'obsidian', 'platinum', 'emerald', 'sapphire', 'gold'] as const).includes(
+              rawCardSkin as 'sync' | 'crimson' | 'obsidian' | 'platinum' | 'emerald' | 'sapphire' | 'gold'
+            )
+          ) {
+            donor.cardSkin = rawCardSkin as Donor['cardSkin'];
+          }
 
           const allUsers = await listUsers(env);
           const owner = allUsers.find(

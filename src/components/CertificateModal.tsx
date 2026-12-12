@@ -73,10 +73,13 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
         <div className="surface-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 w-full max-w-3xl max-h-[92vh] overflow-y-auto space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <span className="pill-ok px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase">
+              <p
+                className="text-[11px] font-bold uppercase tracking-[0.14em]"
+                style={{ color: 'var(--accent)' }}
+              >
                 Apresiasi Pendonor · {milestone.tier}
-              </span>
-              <h2 id="cert-modal-title" className="fluid-h2 font-extrabold mt-1">
+              </p>
+              <h2 id="cert-modal-title" className="fluid-h2 font-extrabold mt-0.5">
                 Sertifikat Penghargaan — {donor.name}
               </h2>
               <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
