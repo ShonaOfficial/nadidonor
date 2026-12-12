@@ -58,16 +58,16 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   const shouldRenderLive = Boolean(
     isEnabledForPlacement &&
       settings.adsenseEnabled &&
-      !demoModeEnabled &&
       parsed.isLiveReady
   );
+  const useGoogleAdTestMode = Boolean(shouldRenderLive && demoModeEnabled);
   const shouldRenderDemo = Boolean(
     isEnabledForPlacement &&
       !shouldRenderLive &&
-      (demoModeEnabled || (settings.adsenseEnabled && parsed.isDemoPlaceholder))
+      demoModeEnabled
   );
 
-  const liveUnitKey = `${parsed.client}:${parsed.slot}:${parsed.format}:${parsed.fullWidthResponsive}`;
+  const liveUnitKey = `${parsed.client}:${parsed.slot}:${parsed.format}:${parsed.fullWidthResponsive}:${useGoogleAdTestMode ? 'test' : 'live'}`;
 
   useEffect(() => {
     if (!shouldRenderLive || !insRef.current) return;
@@ -97,7 +97,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
               className="text-[10px] font-bold uppercase tracking-wider"
               style={{ color: 'var(--text-muted)' }}
             >
-              Iklan
+              {useGoogleAdTestMode ? 'Iklan (Mode Uji AdSense)' : 'Iklan'}
             </span>
             {isAdmin && onManageAds && (
               <button
@@ -119,6 +119,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
             data-ad-slot={parsed.slot}
             data-ad-format={parsed.format}
             data-full-width-responsive={parsed.fullWidthResponsive}
+            {...(useGoogleAdTestMode ? { 'data-adtest': 'on' } : {})}
           />
         </div>
       </div>
@@ -154,8 +155,8 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
                 {parsed.format} · slot {parsed.slot}
               </span>
             </div>
-            <p className="text-[11px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
-              Kode AdSense demo aktif (<code className="font-mono">{parsed.client}</code>) — dapat diganti kode Google AdSense asli di Panel Admin.
+            <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Masih memakai nomor slot demo (<code className="font-mono">{parsed.slot}</code>). Ganti <code className="font-mono">data-ad-slot</code> dengan ID unit iklan asli dari akun Google AdSense Anda agar iklan asli tampil.
             </p>
           </div>
         </div>
