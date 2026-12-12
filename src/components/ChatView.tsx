@@ -10,14 +10,12 @@ import type {
 import type { SendChatMessagePayload, StartChatPayload } from '../hooks/useDirectChat';
 import {
   buildDonorWaLink,
-  ensureMessageEndsWithUrl,
   resolveChatFooterUrl,
   sanitizeHttpUrl,
 } from '../utils/whatsappChat';
 import {
   CHAT_AUTO_DELETE_OPTIONS,
   formatRemainingRetention,
-  getChatAutoDeleteLabel,
   getChatAutoDeleteShortLabel,
   parseChatAutoDeleteHours,
 } from '../utils/chatRetention';
@@ -147,7 +145,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onShowToast,
 }) => {
   const [draft, setDraft] = useState('');
-  const [includeFooterUrl, setIncludeFooterUrl] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowThread, setMobileShowThread] = useState(false);
 
@@ -515,14 +512,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
     }
 
-    const finalMessage = trimmedDraft
-      ? includeFooterUrl
-        ? ensureMessageEndsWithUrl(trimmedDraft, footerUrl)
-        : trimmedDraft
-      : '';
-
     const ok = await onSendMessage(activeConv.id, {
-      text: finalMessage,
+      text: trimmedDraft,
       imageMediaId,
       imageSource,
     });
@@ -687,22 +678,31 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onChange={(e) => handleFileInputChange(e, 'camera')}
       />
 
-      <div className="surface-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
-            <span>Obrolan Langsung</span>
-          </h2>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-            Pesan &amp; foto ber-watermark otomatis antar akun terdaftar. Jadwal hapus otomatis menghapus pesan dan foto permanen dari database.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+      <div className="surface-card rounded-3xl px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3">
+        <h2 className="text-base sm:text-lg font-extrabold truncate">Obrolan Langsung</h2>
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onRefresh}
-            className="px-3.5 py-2 rounded-xl text-xs font-extrabold btn-tactile whitespace-nowrap"
+            disabled={loading}
+            aria-label="Segarkan obrolan"
+            title="Segarkan"
+            className="w-9 h-9 rounded-full btn-tactile flex items-center justify-center p-0 min-h-0 disabled:opacity-60"
           >
-            {loading ? 'Menyegarkan...' : 'Segarkan'}
+            <svg
+              className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2.2"
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              />
+            </svg>
           </button>
           {onClose && (
             <button
@@ -710,12 +710,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
               onClick={onClose}
               aria-label="Tutup Obrolan"
               title="Tutup Obrolan"
-              className="px-3 py-2 rounded-xl text-xs font-extrabold btn-tactile flex items-center gap-1.5 whitespace-nowrap"
+              className="w-9 h-9 rounded-full btn-tactile flex items-center justify-center p-0 min-h-0"
             >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M6 18L18 6M6 6l12 12" />
+              <svg
+                className="w-4 h-4"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2.4"
+                  d="M6 18L18 6M6 6l12 12"
+                />
               </svg>
-              <span>Tutup</span>
             </button>
           )}
         </div>
@@ -1054,36 +1064,42 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </div>
                 </div>
 
-                {/* RETENTION SELECTOR + WA LINK */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold">
+                {/* MINIMALIST RETENTION TIMER + WA LINK */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <label
+                    className="surface-inset inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-bold"
+                    title="Jadwal hapus otomatis pesan & foto"
+                  >
                     <svg
                       className="w-3.5 h-3.5 shrink-0"
                       style={{ color: 'var(--accent)' }}
                       fill="none"
                       stroke="currentColor"
                       viewBox="0 0 24 24"
+                      aria-hidden="true"
                     >
                       <path
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        strokeWidth="2"
+                        strokeWidth="2.1"
                         d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
                       />
                     </svg>
-                    <span className="hidden sm:inline" style={{ color: 'var(--text-secondary)' }}>
-                      Hapus otomatis:
-                    </span>
                     <select
                       aria-label="Jadwal hapus otomatis obrolan"
                       value={activeRetentionHours}
                       disabled={updatingRetention}
                       onChange={handleRetentionChange}
-                      className="field-control rounded-xl px-2.5 py-1.5 text-[11px] font-bold"
+                      className="bg-transparent border-0 outline-none text-[11px] font-extrabold cursor-pointer w-auto min-w-0 pr-0.5 py-0.5"
+                      style={{ color: 'var(--text-primary)' }}
                     >
                       {CHAT_AUTO_DELETE_OPTIONS.map((opt) => (
-                        <option key={opt.hours} value={opt.hours}>
-                          {opt.label}
+                        <option
+                          key={opt.hours}
+                          value={opt.hours}
+                          style={{ color: '#0f172a', background: '#ffffff' }}
+                        >
+                          {opt.shortLabel}
                         </option>
                       ))}
                     </select>
@@ -1094,35 +1110,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       href={activePeerWaUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile flex items-center gap-1.5 whitespace-nowrap"
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile min-h-0 flex items-center gap-1 whitespace-nowrap"
                       style={{ color: '#059669' }}
                     >
                       <span>Lanjut via WA</span>
                     </a>
                   )}
                 </div>
-              </div>
-
-              {/* ACTIVE AUTO-DELETE INFO BAR */}
-              <div
-                className="py-2 px-3 mt-2 rounded-xl surface-inset flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <span>
-                  {activeRetentionHours > 0 ? (
-                    <>
-                      Pesan &amp; foto otomatis dihapus permanen dari database setelah{' '}
-                      <strong>{getChatAutoDeleteLabel(activeRetentionHours)}</strong>.
-                    </>
-                  ) : (
-                    <>Hapus otomatis sedang nonaktif untuk percakapan ini.</>
-                  )}
-                </span>
-                {activeConv.autoDeleteUpdatedBy && (
-                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    Diatur oleh {activeConv.autoDeleteUpdatedBy}
-                  </span>
-                )}
               </div>
 
               {/* MESSAGE LIST */}
@@ -1285,67 +1279,53 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </div>
                 )}
 
-                {/* MEDIA BUTTONS + FOOTER URL TOGGLE */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleOpenCamera}
-                      disabled={isBusySending}
-                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile inline-flex items-center gap-1.5 min-h-0 disabled:opacity-50"
-                    >
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="2"
-                          d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"
-                        />
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="2"
-                          d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"
-                        />
-                      </svg>
-                      <span>Kamera</span>
-                    </button>
+                {/* MEDIA BUTTONS */}
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={handleOpenCamera}
+                    disabled={isBusySending}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile inline-flex items-center gap-1.5 min-h-0 disabled:opacity-50"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"
+                      />
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"
+                      />
+                    </svg>
+                    <span>Kamera</span>
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => galleryInputRef.current?.click()}
-                      disabled={isBusySending}
-                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile inline-flex items-center gap-1.5 min-h-0 disabled:opacity-50"
-                    >
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="2"
-                          d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
-                        />
-                      </svg>
-                      <span>Galeri Foto</span>
-                    </button>
+                  <button
+                    type="button"
+                    onClick={() => galleryInputRef.current?.click()}
+                    disabled={isBusySending}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile inline-flex items-center gap-1.5 min-h-0 disabled:opacity-50"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
+                      />
+                    </svg>
+                    <span>Galeri Foto</span>
+                  </button>
 
-                    {processingPhoto && (
-                      <span className="text-[11px] font-semibold" style={{ color: 'var(--accent)' }}>
-                        Memasang watermark...
-                      </span>
-                    )}
-                  </div>
-
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={includeFooterUrl}
-                      onChange={(e) => setIncludeFooterUrl(e.target.checked)}
-                      className="rounded"
-                    />
-                    <span style={{ color: 'var(--text-secondary)' }}>
-                      URL akhir pesan: <strong className="font-mono">{footerUrl}</strong>
+                  {processingPhoto && (
+                    <span className="text-[11px] font-semibold" style={{ color: 'var(--accent)' }}>
+                      Memasang watermark...
                     </span>
-                  </label>
+                  )}
                 </div>
 
                 <div className="flex items-end gap-2">

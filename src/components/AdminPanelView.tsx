@@ -3065,7 +3065,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
               <div>
                 <label className="block text-xs font-extrabold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  URL Wajib di Akhir Pesan (WA &amp; Obrolan) *
+                  URL Wajib di Akhir Pesan WhatsApp &amp; Watermark Foto *
                 </label>
                 <input
                   type="url"
