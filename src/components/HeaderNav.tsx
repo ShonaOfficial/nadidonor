@@ -198,21 +198,6 @@ const ThemeIcon: React.FC<{ theme: ThemeMode; className?: string }> = ({
   );
 };
 
-const ChevronIcon: React.FC<{ open: boolean; className?: string }> = ({
-  open,
-  className = 'w-3.5 h-3.5',
-}) => (
-  <svg
-    className={`${className} transition-transform duration-200 shrink-0 ${open ? 'rotate-180' : ''}`}
-    fill="none"
-    stroke="currentColor"
-    viewBox="0 0 24 24"
-    aria-hidden="true"
-  >
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M19 9l-7 7-7-7" />
-  </svg>
-);
-
 export const HeaderNav: React.FC<HeaderNavProps> = ({
   activeTab,
   onSwitchTab,
@@ -305,16 +290,42 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             </div>
           </button>
 
-          {/* Right Dropdown Controls: Menu Navigasi ▾ | Tema ▾ | Akun ▾ */}
+          {/* Right Controls: Direct Chat (Always Visible) + Menu Dropdown + Theme Dropdown + Account Dropdown */}
           <div ref={controlsRef} className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Direct Obrolan / Chat Button (Always Visible on Mobile & Desktop) */}
+            <button
+              type="button"
+              onClick={() => navigateFromMenu('obrolan')}
+              aria-label="Obrolan Langsung"
+              title="Obrolan Langsung"
+              className={`${activeTab === 'obrolan' ? 'header-btn-accent' : 'header-btn'} relative w-9 md:w-auto px-0 md:px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs font-extrabold whitespace-nowrap shrink-0`}
+            >
+              <span style={activeTab === 'obrolan' ? undefined : { color: 'var(--accent)' }}>
+                <TabIcon tab="obrolan" className="w-4 h-4 shrink-0" />
+              </span>
+              <span className="hidden md:inline">Obrolan</span>
+              {unreadChatCount > 0 && (
+                <span
+                  className="absolute -top-1 -right-1 md:static px-1.5 py-0.2 text-[9px] font-extrabold rounded-full tabular-nums text-white"
+                  style={{
+                    background: activeTab === 'obrolan' ? 'rgba(255,255,255,0.28)' : 'var(--accent)',
+                  }}
+                >
+                  {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                </span>
+              )}
+            </button>
+
             {/* 1. Menu Navigasi Dropdown */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => toggleMenu('nav')}
+                data-open={openMenu === 'nav' ? 'true' : 'false'}
                 aria-haspopup="menu"
                 aria-expanded={openMenu === 'nav'}
                 aria-label="Buka Menu Navigasi"
+                title="Menu Navigasi"
                 className="header-btn relative px-2.5 sm:px-3 rounded-xl flex items-center gap-1.5 text-xs font-extrabold whitespace-nowrap shrink-0"
               >
                 <span style={{ color: 'var(--accent)' }}>
@@ -322,15 +333,6 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 </span>
                 <span className="hidden sm:inline">{activeTabMeta.label}</span>
                 <span className="sm:hidden">Menu</span>
-                {unreadChatCount > 0 && (
-                  <span
-                    className="px-1.5 py-0.2 text-[9px] font-extrabold rounded-full tabular-nums text-white"
-                    style={{ background: 'var(--accent)' }}
-                  >
-                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                  </span>
-                )}
-                <ChevronIcon open={openMenu === 'nav'} />
               </button>
 
               {openMenu === 'nav' && (
@@ -471,17 +473,17 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               <button
                 type="button"
                 onClick={() => toggleMenu('theme')}
+                data-open={openMenu === 'theme' ? 'true' : 'false'}
                 aria-haspopup="menu"
                 aria-expanded={openMenu === 'theme'}
                 aria-label={`Gaya Tampilan: ${activeThemeMeta.title}`}
                 title={`Gaya Tampilan: ${activeThemeMeta.title}`}
-                className="header-btn px-2 sm:px-2.5 rounded-xl flex items-center gap-1 text-xs font-extrabold whitespace-nowrap shrink-0"
+                className="header-btn w-9 md:w-auto px-0 md:px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-extrabold whitespace-nowrap shrink-0"
               >
                 <span style={{ color: 'var(--accent)' }}>
                   <ThemeIcon theme={appTheme} className="w-4 h-4" />
                 </span>
                 <span className="hidden md:inline">{activeThemeMeta.label}</span>
-                <ChevronIcon open={openMenu === 'theme'} />
               </button>
 
               {openMenu === 'theme' && (
@@ -588,11 +590,12 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                   <button
                     type="button"
                     onClick={() => toggleMenu('account')}
+                    data-open={openMenu === 'account' ? 'true' : 'false'}
                     aria-haspopup="menu"
                     aria-expanded={openMenu === 'account'}
                     aria-label="Buka Menu Akun"
                     title="Menu Akun & Profil"
-                    className={`${activeTab === 'akun' ? 'header-btn-accent' : 'header-btn'} px-1.5 sm:px-2.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 shrink-0 whitespace-nowrap`}
+                    className={`${activeTab === 'akun' ? 'header-btn-accent' : 'header-btn'} w-9 sm:w-auto px-0 sm:px-2.5 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap`}
                   >
                     <span
                       className="w-6 h-6 aspect-square rounded-lg overflow-hidden flex items-center justify-center text-[10px] font-extrabold shrink-0"
@@ -616,20 +619,20 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                     <span className="hidden sm:inline max-w-[88px] truncate">
                       {currentUser.name}
                     </span>
-                    <ChevronIcon open={openMenu === 'account'} />
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => toggleMenu('account')}
+                    data-open={openMenu === 'account' ? 'true' : 'false'}
                     aria-haspopup="menu"
                     aria-expanded={openMenu === 'account'}
                     aria-label="Menu Masuk atau Daftar"
-                    className="header-btn-accent px-2.5 sm:px-3 rounded-xl text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0"
+                    title="Masuk atau Daftar Akun"
+                    className="header-btn-accent px-2.5 sm:px-3 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <TabIcon tab="akun" className="w-3.5 h-3.5 shrink-0" />
                     <span>Masuk</span>
-                    <ChevronIcon open={openMenu === 'account'} />
                   </button>
                 )}
 

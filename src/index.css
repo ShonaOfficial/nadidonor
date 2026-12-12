@@ -411,16 +411,38 @@ select option:checked {
   height: 36px;
   min-height: 36px;
   transition:
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
     color 220ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.header-btn svg {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .header-btn:hover {
   border-color: var(--accent);
   color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1.5px) scale(1.02);
+  box-shadow: 0 6px 18px -4px var(--accent-soft), 0 0 0 2px var(--accent-soft);
+}
+
+.header-btn:hover svg {
+  transform: scale(1.12);
+}
+
+.header-btn:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.header-btn[data-open="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-outset);
 }
 
 .header-btn-accent {
@@ -430,13 +452,32 @@ select option:checked {
   height: 36px;
   min-height: 36px;
   transition:
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.header-btn-accent svg {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .header-btn-accent:hover {
   background: var(--accent-hover);
+  transform: translateY(-1.5px) scale(1.02);
+  box-shadow: 0 8px 22px -4px rgba(225, 29, 72, 0.45), 0 0 0 2px var(--accent-soft);
+}
+
+.header-btn-accent:hover svg {
+  transform: scale(1.12);
+}
+
+.header-btn-accent:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.header-btn-accent[data-open="true"] {
+  background: var(--accent-hover);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-cta);
 }
 
 .pill-ok {
