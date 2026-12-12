@@ -502,6 +502,15 @@ function verifyImageMagicBytes(
 // 1. AUTH ENDPOINTS (GOOGLE OAUTH + EMAIL/PASSWORD + OPTIONAL TURNSTILE)
 // =========================================================================
 
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    runtime: 'node-dev',
+    framework: 'express',
+    timestamp: new Date().toISOString(),
+  });
+});
+
 app.get('/api/auth/config', (_req, res) => {
   const store = loadStore();
   res.json({

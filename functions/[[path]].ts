@@ -59,7 +59,7 @@ interface D1DatabaseBinding {
   prepare(query: string): D1PreparedStatement;
 }
 
-interface PagesEnv {
+export interface PagesEnv {
   DB?: D1DatabaseBinding;
   ASSETS: { fetch(request: Request): Promise<Response> };
   APP_URL?: string;
