@@ -18,6 +18,7 @@ import {
   QrVerifyModal,
 } from './components/Modals';
 import { OfflineIndicator } from './components/PWAControls';
+import { PageSkeleton } from './components/PageSkeletons';
 import { RequestView } from './components/RequestView';
 import { SeoHeadManager } from './components/SeoHeadManager';
 import { ToastStack } from './components/ToastStack';
@@ -149,9 +150,10 @@ export default function App() {
     return saved || 'sync';
   });
 
-  // Auth state (server-backed HttpOnly cookie session)
+  // Auth & initial bootstrap loading states (server-backed HttpOnly cookie session + data)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [isInitialDataLoading, setIsInitialDataLoading] = useState<boolean>(true);
   const [authConfig, setAuthConfig] = useState<AuthConfig>(DEFAULT_AUTH_CONFIG);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
@@ -241,6 +243,8 @@ export default function App() {
       if (data.chatSettings) setChatSettings(data.chatSettings);
     } catch {
       // keep cached/fallback state (supports offline Kartu Digital)
+    } finally {
+      setIsInitialDataLoading(false);
     }
   }, []);
 
@@ -1087,6 +1091,10 @@ export default function App() {
       />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6">
+        {isAuthLoading || isInitialDataLoading ? (
+          <PageSkeleton tab={activeTab} />
+        ) : (
+          <>
         {activeTab === 'bursa' && (
           <BursaView
             stockData={stockData}
@@ -1292,6 +1300,8 @@ export default function App() {
             onRefreshPlatformData={refreshPlatformData}
             onShowToast={showToast}
           />
+        )}
+          </>
         )}
       </main>
 
