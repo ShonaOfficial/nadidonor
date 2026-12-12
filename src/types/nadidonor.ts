@@ -41,7 +41,7 @@ export interface AuthConfig {
 export interface MediaAssetSummary {
   id: string;
   ownerUserId: string;
-  purpose: 'avatar' | 'request_doc' | 'general';
+  purpose: 'avatar' | 'request_doc' | 'chat_photo' | 'general';
   filename: string;
   mimeType: string;
   byteSize: number;
@@ -274,12 +274,15 @@ export interface DonorEvent {
   updatedAt?: string;
 }
 
+export type ChatAutoDeleteHours = 0 | 24 | 72 | 168 | 336 | 720;
+
 export interface ChatSettings {
   inAppChatEnabled: boolean;
   waDonorTemplate: string;
   waRequestInviteTemplate: string;
   waSeekerTemplate: string;
   chatFooterUrl: string;
+  defaultAutoDeleteHours?: ChatAutoDeleteHours;
   updatedAt?: string;
 }
 
@@ -300,7 +303,11 @@ export interface ChatMessage {
   senderName: string;
   senderAvatarUrl?: string;
   text: string;
+  imageUrl?: string;
+  imageMediaId?: string;
+  imageSource?: 'camera' | 'gallery';
   createdAt: string;
+  expiresAt?: string;
 }
 
 export interface ChatConversation {
@@ -310,6 +317,9 @@ export interface ChatConversation {
   contextLabel?: string;
   requestId?: string;
   donorId?: string;
+  autoDeleteHours?: ChatAutoDeleteHours;
+  autoDeleteUpdatedBy?: string;
+  autoDeleteUpdatedAt?: string;
   messages: ChatMessage[];
   lastReadAt: Record<string, string>;
   unreadCount?: number;

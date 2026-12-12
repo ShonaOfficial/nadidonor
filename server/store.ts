@@ -28,7 +28,7 @@ import { ensureD1Schema, enqueueD1Task, isD1Configured, queryD1 } from './d1Clie
 export type AuthProvider = 'google' | 'email';
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
-export type MediaPurpose = 'avatar' | 'request_doc' | 'general';
+export type MediaPurpose = 'avatar' | 'request_doc' | 'chat_photo' | 'general';
 
 export interface ServerUser {
   id: string;
@@ -686,4 +686,122 @@ export async function deleteMediaAsset(id: string): Promise<boolean> {
   const existed = map.delete(id);
   if (existed) saveLocalMediaMap(map);
   return existed;
+}
+
+export async function deleteMediaAssetsByIds(ids: string[]): Promise<number> {
+  const validIds = Array.from(
+    new Set(ids.filter((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(id)))
+  );
+  if (validIds.length === 0) return 0;
+
+  if (isD1Configured()) {
+    await ensureD1Schema();
+    let deleted = 0;
+    for (const id of validIds) {
+      await queryD1('DELETE FROM media_assets WHERE id = ?', [id]);
+      deleted += 1;
+    }
+    return deleted;
+  }
+
+  const map = loadLocalMediaMap();
+  let deleted = 0;
+  for (const id of validIds) {
+    if (map.delete(id)) deleted += 1;
+  }
+  if (deleted > 0) saveLocalMediaMap(map);
+  return deleted;
+}
+
+/**
+ * Remove orphaned chat_photo media assets that are no longer referenced by any active chat message
+ * and are older than `minAgeMs` (to avoid racing an in-flight upload -> sendMessage sequence).
+ */
+export async function pruneOrphanChatPhotos(
+  referencedMediaIds: Set<string>,
+  minAgeMs: number = 15 * 60 * 1000
+): Promise<number> {
+  const cutoffIso = new Date(Date.now() - minAgeMs).toISOString();
+
+  if (isD1Configured()) {
+    await ensureD1Schema();
+    const rows = await queryD1<{ id: string }>(
+      `SELECT id FROM media_assets WHERE purpose = 'chat_photo' AND created_at < ? LIMIT 200`,
+      [cutoffIso]
+    );
+    const orphanIds = rows.map((r) => r.id).filter((id) => !referencedMediaIds.has(id));
+    if (orphanIds.length === 0) return 0;
+    return deleteMediaAssetsByIds(orphanIds);
+  }
+
+  const map = loadLocalMediaMap();
+  let deleted = 0;
+  for (const [id, asset] of map.entries()) {
+    if (
+      asset.purpose === 'chat_photo' &&
+      !referencedMediaIds.has(id) &&
+      asset.createdAt < cutoffIso
+    ) {
+      map.delete(id);
+      deleted += 1;
+    }
+  }
+  if (deleted > 0) saveLocalMediaMap(map);
+  return deleted;
+}
+
+export async function deleteMediaAssetsByIds(ids: string[]): Promise<number> {
+  const validIds = Array.from(
+    new Set(ids.filter((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(id)))
+  );
+  if (validIds.length === 0) return 0;
+
+  if (isD1Configured()) {
+    await ensureD1Schema();
+    for (const id of validIds) {
+      await queryD1('DELETE FROM media_assets WHERE id = ?', [id]);
+    }
+    return validIds.length;
+  }
+
+  const map = loadLocalMediaMap();
+  let deleted = 0;
+  for (const id of validIds) {
+    if (map.delete(id)) deleted += 1;
+  }
+  if (deleted > 0) saveLocalMediaMap(map);
+  return deleted;
+}
+
+/**
+ * Remove any orphaned chat_photo media assets older than `minAgeMs` (default 1 hour)
+ * that are no longer referenced by any active chat message.
+ */
+export async function pruneOrphanChatPhotos(
+  referencedIds: Set<string>,
+  minAgeMs = 60 * 60 * 1000
+): Promise<number> {
+  const cutoffIso = new Date(Date.now() - minAgeMs).toISOString();
+
+  if (isD1Configured()) {
+    await ensureD1Schema();
+    const rows = await queryD1<{ id: string; created_at: string }>(
+      "SELECT id, created_at FROM media_assets WHERE purpose = 'chat_photo' AND created_at < ? LIMIT 200",
+      [cutoffIso]
+    );
+    const orphanIds = rows.map((r) => r.id).filter((id) => !referencedIds.has(id));
+    if (orphanIds.length === 0) return 0;
+    return deleteMediaAssetsByIds(orphanIds);
+  }
+
+  const map = loadLocalMediaMap();
+  let deleted = 0;
+  for (const [id, asset] of map.entries()) {
+    if (asset.purpose === 'chat_photo' && asset.createdAt < cutoffIso && !referencedIds.has(id)) {
+      map.delete(id);
+      deleted += 1;
+    }
+  }
+  if (deleted > 0) saveLocalMediaMap(map);
+  return deleted;
 }

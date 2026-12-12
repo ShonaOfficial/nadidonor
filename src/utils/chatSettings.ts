@@ -1,5 +1,6 @@
 import { DEFAULT_CHAT_SETTINGS } from '../constants/nadidonor';
 import type { ChatSettings } from '../types/nadidonor';
+import { parseChatAutoDeleteHours } from './chatRetention';
 import { sanitizeHttpUrl } from './whatsappChat';
 
 export function validateAndMergeChatSettings(
@@ -15,6 +16,16 @@ export function validateAndMergeChatSettings(
 
   if (patch.inAppChatEnabled !== undefined) {
     next.inAppChatEnabled = Boolean(patch.inAppChatEnabled);
+  }
+
+  if (patch.defaultAutoDeleteHours !== undefined) {
+    const parsed = parseChatAutoDeleteHours(patch.defaultAutoDeleteHours);
+    if (parsed === null) {
+      return {
+        error: 'Jadwal hapus otomatis harus salah satu dari: Nonaktif, 24 Jam, 3 Hari, 7 Hari, 14 Hari, atau 30 Hari.',
+      };
+    }
+    next.defaultAutoDeleteHours = parsed;
   }
 
   if (patch.waDonorTemplate !== undefined) {

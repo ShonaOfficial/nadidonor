@@ -447,6 +447,7 @@ export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
   waSeekerTemplate:
     'Halo {{contactName}}, saya melihat permintaan donor darah {{requestBloodType}} ({{component}}) untuk pasien {{patientName}} di {{hospital}} melalui NadiDonor. Saya ingin menanyakan informasi lebih lanjut dan kesediaan untuk membantu donor sukarela.',
   chatFooterUrl: 'https://nadidonor.my.id',
+  defaultAutoDeleteHours: 168,
 };
 
 

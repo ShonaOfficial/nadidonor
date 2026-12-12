@@ -1,18 +1,31 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AuthUser,
+  ChatAutoDeleteHours,
   ChatConversation,
   ChatSettings,
   Donor,
   SiteSettings,
 } from '../types/nadidonor';
-import type { StartChatPayload } from '../hooks/useDirectChat';
+import type { SendChatMessagePayload, StartChatPayload } from '../hooks/useDirectChat';
 import {
   buildDonorWaLink,
   ensureMessageEndsWithUrl,
   resolveChatFooterUrl,
   sanitizeHttpUrl,
 } from '../utils/whatsappChat';
+import {
+  CHAT_AUTO_DELETE_OPTIONS,
+  formatRemainingRetention,
+  getChatAutoDeleteLabel,
+  getChatAutoDeleteShortLabel,
+  parseChatAutoDeleteHours,
+} from '../utils/chatRetention';
+import {
+  renderWatermarkedDataUrl,
+  uploadChatPhotoDataUrl,
+  watermarkImageFile,
+} from '../utils/chatWatermark';
 
 interface ChatViewProps {
   currentUser: AuthUser | null;
@@ -27,11 +40,34 @@ interface ChatViewProps {
   siteSettings: SiteSettings;
   onSelectConversation: (convId: string) => void;
   onStartConversation: (payload: StartChatPayload) => Promise<ChatConversation | null>;
-  onSendMessage: (conversationId: string, text: string) => Promise<boolean>;
+  onSendMessage: (
+    conversationId: string,
+    payload: string | SendChatMessagePayload
+  ) => Promise<boolean>;
+  onUpdateRetention: (
+    conversationId: string,
+    autoDeleteHours: ChatAutoDeleteHours
+  ) => Promise<boolean>;
   onMarkRead: (conversationId: string) => void;
   onSendTyping: (conversationId: string) => void;
   onRefresh: () => void;
   onOpenAuthModal: () => void;
+  onShowToast?: (title: string, message: string, isError?: boolean) => void;
+}
+
+interface PendingPhotoAttachment {
+  dataUrl: string;
+  filename: string;
+  source: 'camera' | 'gallery';
+}
+
+function isMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+}
+
+function isSafeChatMediaUrl(url?: string): url is string {
+  return typeof url === 'string' && /^\/api\/media\/[A-Za-z0-9_-]{8,80}$/.test(url);
 }
 
 /**
@@ -99,17 +135,39 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onSelectConversation,
   onStartConversation,
   onSendMessage,
+  onUpdateRetention,
   onMarkRead,
   onSendTyping,
   onRefresh,
   onOpenAuthModal,
+  onShowToast,
 }) => {
   const [draft, setDraft] = useState('');
   const [includeFooterUrl, setIncludeFooterUrl] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowThread, setMobileShowThread] = useState(false);
+
+  const [pendingPhoto, setPendingPhoto] = useState<PendingPhotoAttachment | null>(null);
+  const [processingPhoto, setProcessingPhoto] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [updatingRetention, setUpdatingRetention] = useState(false);
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; caption?: string } | null>(
+    null
+  );
+
+  // Live in-app camera capture modal state
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<'environment' | 'user'>('environment');
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraReady, setCameraReady] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const lastTypingSentRef = useRef<number>(0);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
 
   const footerUrl = useMemo(
     () => resolveChatFooterUrl(chatSettings, siteSettings),
@@ -121,6 +179,83 @@ export const ChatView: React.FC<ChatViewProps> = ({
     [conversations, activeConversationId]
   );
 
+  const activeRetentionHours: ChatAutoDeleteHours = useMemo(() => {
+    if (activeConv && activeConv.autoDeleteHours !== undefined) {
+      return parseChatAutoDeleteHours(activeConv.autoDeleteHours) ?? 168;
+    }
+    return parseChatAutoDeleteHours(chatSettings.defaultAutoDeleteHours) ?? 168;
+  }, [activeConv, chatSettings.defaultAutoDeleteHours]);
+
+  const stopCameraStream = useCallback(() => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      });
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraReady(false);
+  }, []);
+
+  const closeCameraModal = useCallback(() => {
+    stopCameraStream();
+    setCameraModalOpen(false);
+    setCameraError(null);
+  }, [stopCameraStream]);
+
+  useEffect(() => {
+    if (!cameraModalOpen) return;
+    let cancelled = false;
+
+    const startCamera = async () => {
+      stopCameraStream();
+      setCameraError(null);
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Browser tidak mendukung kamera langsung. Gunakan tombol Ambil dari Perangkat.');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: cameraFacing },
+            width: { ideal: 1280 },
+            height: { ideal: 960 },
+          },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        cameraStreamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+          setCameraReady(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setCameraError(
+            'Akses kamera ditolak atau kamera tidak tersedia. Anda dapat memilih foto dari perangkat.'
+          );
+        }
+      }
+    };
+
+    void startCamera();
+
+    return () => {
+      cancelled = true;
+      stopCameraStream();
+    };
+  }, [cameraModalOpen, cameraFacing, stopCameraStream]);
+
   useEffect(() => {
     if (activeConv && currentUser) {
       if (activeConv.id !== activeConversationId) {
@@ -130,7 +265,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onMarkRead(activeConv.id);
       }
     }
-  }, [activeConv?.id, activeConv?.unreadCount, activeConversationId, currentUser, onMarkRead, onSelectConversation]);
+  }, [
+    activeConv?.id,
+    activeConv?.unreadCount,
+    activeConversationId,
+    currentUser,
+    onMarkRead,
+    onSelectConversation,
+  ]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -141,6 +283,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setMobileShowThread(true);
     }
   }, [activeConversationId]);
+
+  // Clear pending photo when switching conversations
+  useEffect(() => {
+    setPendingPhoto(null);
+  }, [activeConv?.id]);
 
   const registeredDonors = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -173,7 +320,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const activePeer = useMemo(() => {
     if (!activeConv || !currentUser) return null;
     const peerId = activeConv.participantIds.find((pid) => pid !== currentUser.id);
-    return peerId ? activeConv.participants[peerId] || { id: peerId, name: 'Pengguna NadiDonor' } : null;
+    return peerId
+      ? activeConv.participants[peerId] || { id: peerId, name: 'Pengguna NadiDonor' }
+      : null;
   }, [activeConv, currentUser]);
 
   const activePeerDonor = useMemo(() => {
@@ -194,15 +343,131 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const isPeerOnline = Boolean(activePeer && onlineUserIds.includes(activePeer.id));
 
+  const processPhotoFile = async (file: File, source: 'camera' | 'gallery') => {
+    if (!currentUser) return;
+    setProcessingPhoto(true);
+    try {
+      const watermarkedDataUrl = await watermarkImageFile(file, {
+        userName: currentUser.name,
+        siteUrl: footerUrl,
+        timestamp: new Date(),
+      });
+      const safeBase = (file.name || `chat-${source}`).replace(/\.[^.]+$/, '').slice(0, 40);
+      setPendingPhoto({
+        dataUrl: watermarkedDataUrl,
+        filename: `${safeBase || `chat-${source}`}-wm.jpg`,
+        source,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memproses foto.';
+      onShowToast?.('Foto Tidak Dapat Diproses', msg, true);
+    } finally {
+      setProcessingPhoto(false);
+    }
+  };
+
+  const handleFileInputChange = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    source: 'camera' | 'gallery'
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void processPhotoFile(file, source);
+  };
+
+  const handleOpenCamera = () => {
+    if (isMobileBrowser()) {
+      cameraInputRef.current?.click();
+      return;
+    }
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.getUserMedia === 'function'
+    ) {
+      setCameraModalOpen(true);
+    } else {
+      cameraInputRef.current?.click();
+    }
+  };
+
+  const handleCaptureFromLiveCamera = () => {
+    if (!videoRef.current || !currentUser || !cameraReady) return;
+    setProcessingPhoto(true);
+    try {
+      const watermarkedDataUrl = renderWatermarkedDataUrl(videoRef.current, {
+        userName: currentUser.name,
+        siteUrl: footerUrl,
+        timestamp: new Date(),
+      });
+      setPendingPhoto({
+        dataUrl: watermarkedDataUrl,
+        filename: `kamera-${Date.now()}-wm.jpg`,
+        source: 'camera',
+      });
+      closeCameraModal();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengambil gambar dari kamera.';
+      onShowToast?.('Gagal Mengambil Foto', msg, true);
+    } finally {
+      setProcessingPhoto(false);
+    }
+  };
+
+  const handleRetentionChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    if (!activeConv || updatingRetention) return;
+    const parsed = parseChatAutoDeleteHours(e.target.value);
+    if (parsed === null || parsed === activeRetentionHours) return;
+    setUpdatingRetention(true);
+    try {
+      await onUpdateRetention(activeConv.id, parsed);
+    } finally {
+      setUpdatingRetention(false);
+    }
+  };
+
   const handleSubmitMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeConv || !draft.trim() || sending) return;
-    const finalMessage = includeFooterUrl
-      ? ensureMessageEndsWithUrl(draft.trim(), footerUrl)
-      : draft.trim();
-    const ok = await onSendMessage(activeConv.id, finalMessage);
+    if (!activeConv || sending || uploadingPhoto || processingPhoto) return;
+    const trimmedDraft = draft.trim();
+    if (!trimmedDraft && !pendingPhoto) return;
+
+    let imageMediaId: string | undefined;
+    let imageSource: 'camera' | 'gallery' | undefined;
+
+    if (pendingPhoto) {
+      setUploadingPhoto(true);
+      try {
+        const uploaded = await uploadChatPhotoDataUrl(
+          pendingPhoto.dataUrl,
+          pendingPhoto.filename
+        );
+        imageMediaId = uploaded.id;
+        imageSource = pendingPhoto.source;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal mengunggah foto ke server.';
+        onShowToast?.('Unggah Foto Gagal', msg, true);
+        setUploadingPhoto(false);
+        return;
+      } finally {
+        setUploadingPhoto(false);
+      }
+    }
+
+    const finalMessage = trimmedDraft
+      ? includeFooterUrl
+        ? ensureMessageEndsWithUrl(trimmedDraft, footerUrl)
+        : trimmedDraft
+      : '';
+
+    const ok = await onSendMessage(activeConv.id, {
+      text: finalMessage,
+      imageMediaId,
+      imageSource,
+    });
     if (ok) {
       setDraft('');
+      setPendingPhoto(null);
     }
   };
 
@@ -261,15 +526,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
     );
   }
 
+  const isBusySending = sending || uploadingPhoto || processingPhoto;
+
   return (
     <section className="space-y-4">
+      {/* HIDDEN MEDIA INPUTS (GALLERY + MOBILE NATIVE CAMERA) */}
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => handleFileInputChange(e, 'gallery')}
+      />
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => handleFileInputChange(e, 'camera')}
+      />
+
       <div className="surface-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
             <span>Obrolan Langsung</span>
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-            Pesan langsung antar akun terdaftar (pencari donor & pendonor sukarela). Nomor tanpa akun tetap dapat dihubungi via WhatsApp.
+            Pesan &amp; foto ber-watermark otomatis antar akun terdaftar. Jadwal hapus otomatis menghapus pesan dan foto permanen dari database.
           </p>
         </div>
         <button
@@ -281,7 +565,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[540px]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[560px]">
         {/* SIDEBAR: CONVERSATIONS + REGISTERED DONORS */}
         <aside
           className={`lg:col-span-4 surface-card rounded-3xl p-4 flex flex-col gap-3 ${
@@ -306,7 +590,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
               Percakapan Anda ({filteredConversations.length})
             </p>
             {filteredConversations.length === 0 ? (
-              <div className="surface-inset rounded-2xl p-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+              <div
+                className="surface-inset rounded-2xl p-4 text-center text-xs"
+                style={{ color: 'var(--text-muted)' }}
+              >
                 Belum ada percakapan. Pilih pendonor terdaftar di bawah atau klik tombol Chat Langsung di Direktori.
               </div>
             ) : (
@@ -316,6 +603,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 const lastMsg = conv.messages[conv.messages.length - 1];
                 const isSelected = activeConv?.id === conv.id;
                 const peerOnline = Boolean(peerId && onlineUserIds.includes(peerId));
+                const convHours =
+                  conv.autoDeleteHours !== undefined
+                    ? conv.autoDeleteHours
+                    : chatSettings.defaultAutoDeleteHours ?? 168;
+
+                const previewLine = typingByConv[conv.id]
+                  ? 'Sedang mengetik...'
+                  : lastMsg
+                    ? lastMsg.imageUrl
+                      ? lastMsg.text
+                        ? `Foto · ${lastMsg.text}`
+                        : 'Foto terlampir'
+                      : lastMsg.text
+                    : conv.contextLabel || 'Mulai percakapan...';
 
                 return (
                   <button
@@ -363,18 +664,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           {formatChatDateShort(lastMsg?.createdAt || conv.updatedAt)}
                         </span>
                       </div>
-                      {peer?.bloodType && (
-                        <p className="text-[10px] font-bold opacity-85 truncate">
-                          Gol. {peer.bloodType}
-                          {peer.city ? ` · ${peer.city}` : ''}
-                        </p>
-                      )}
+                      <p className="text-[10px] font-semibold opacity-80 truncate">
+                        {peer?.bloodType ? `Gol. ${peer.bloodType}` : 'Akun Terdaftar'}
+                        {peer?.city ? ` · ${peer.city}` : ''}
+                        {convHours > 0 ? ` · Hapus ${getChatAutoDeleteShortLabel(convHours)}` : ''}
+                      </p>
                       <div className="flex items-center justify-between gap-2 mt-0.5">
-                        <p className="text-[11px] opacity-80 truncate">
-                          {typingByConv[conv.id]
-                            ? 'Sedang mengetik...'
-                            : lastMsg?.text || conv.contextLabel || 'Mulai percakapan...'}
-                        </p>
+                        <p className="text-[11px] opacity-80 truncate">{previewLine}</p>
                         {(conv.unreadCount || 0) > 0 && !isSelected && (
                           <span
                             className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold text-white shrink-0"
@@ -439,7 +735,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         {/* ACTIVE CONVERSATION THREAD */}
         <div
-          className={`lg:col-span-8 surface-card rounded-3xl p-4 sm:p-5 flex flex-col min-h-[500px] ${
+          className={`lg:col-span-8 surface-card rounded-3xl p-4 sm:p-5 flex flex-col min-h-[520px] ${
             !mobileShowThread && activeConv ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -467,7 +763,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <>
               {/* THREAD HEADER */}
               <div
-                className="pb-3 border-b flex flex-wrap items-center justify-between gap-2"
+                className="pb-3 border-b flex flex-wrap items-center justify-between gap-2.5"
                 style={{ borderColor: 'var(--border-control)' }}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -506,7 +802,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <h3 className="text-sm font-extrabold truncate">{activePeer.name}</h3>
                       {activePeer.bloodType && (
                         <span
-                          className="px-2 py-0.5 rounded-md text-[10px] font-extrabold text-white"
+                          className="px-2 py-0.5 rounded-md text-[10px] font-extrabold text-white shrink-0"
                           style={{ background: 'var(--accent)' }}
                         >
                           {activePeer.bloodType}
@@ -523,45 +819,143 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </div>
                 </div>
 
-                {activePeerWaUrl && (
-                  <a
-                    href={activePeerWaUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile flex items-center gap-1.5"
-                    style={{ color: '#059669' }}
-                  >
-                    <span>Lanjut via WA</span>
-                  </a>
+                {/* RETENTION SELECTOR + WA LINK */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold">
+                    <svg
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: 'var(--accent)' }}
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                      />
+                    </svg>
+                    <span className="hidden sm:inline" style={{ color: 'var(--text-secondary)' }}>
+                      Hapus otomatis:
+                    </span>
+                    <select
+                      aria-label="Jadwal hapus otomatis obrolan"
+                      value={activeRetentionHours}
+                      disabled={updatingRetention}
+                      onChange={handleRetentionChange}
+                      className="field-control rounded-xl px-2.5 py-1.5 text-[11px] font-bold"
+                    >
+                      {CHAT_AUTO_DELETE_OPTIONS.map((opt) => (
+                        <option key={opt.hours} value={opt.hours}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {activePeerWaUrl && (
+                    <a
+                      href={activePeerWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile flex items-center gap-1.5 whitespace-nowrap"
+                      style={{ color: '#059669' }}
+                    >
+                      <span>Lanjut via WA</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {/* ACTIVE AUTO-DELETE INFO BAR */}
+              <div
+                className="py-2 px-3 mt-2 rounded-xl surface-inset flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <span>
+                  {activeRetentionHours > 0 ? (
+                    <>
+                      Pesan &amp; foto otomatis dihapus permanen dari database setelah{' '}
+                      <strong>{getChatAutoDeleteLabel(activeRetentionHours)}</strong>.
+                    </>
+                  ) : (
+                    <>Hapus otomatis sedang nonaktif untuk percakapan ini.</>
+                  )}
+                </span>
+                {activeConv.autoDeleteUpdatedBy && (
+                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Diatur oleh {activeConv.autoDeleteUpdatedBy}
+                  </span>
                 )}
               </div>
 
               {/* MESSAGE LIST */}
               <div className="flex-1 overflow-y-auto py-4 space-y-3 max-h-[380px] pr-1">
                 {activeConv.messages.length === 0 ? (
-                  <div className="surface-inset rounded-2xl p-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                    Belum ada pesan. Sapa {activePeer.name} dengan sopan untuk berkoordinasi donor darah sukarela.
+                  <div
+                    className="surface-inset rounded-2xl p-4 text-center text-xs"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Belum ada pesan aktif. Sapa {activePeer.name} atau kirim foto langsung (otomatis diberi watermark nama, jam, tanggal &amp; URL).
                   </div>
                 ) : (
                   activeConv.messages.map((msg) => {
                     const isMine = msg.senderUserId === currentUser.id;
+                    const hasValidImage = isSafeChatMediaUrl(msg.imageUrl);
+                    const imageFailed = Boolean(failedImageIds[msg.id]);
+                    const remainingLabel = msg.expiresAt
+                      ? formatRemainingRetention(msg.expiresAt)
+                      : '';
+
                     return (
                       <div
                         key={msg.id}
                         className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                       >
                         <div
-                          className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                          className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words space-y-2 ${
                             isMine ? 'btn-cta' : 'surface-inset'
                           }`}
                         >
-                          {renderSafeMessageText(msg.text)}
+                          {hasValidImage && (
+                            <div>
+                              {imageFailed ? (
+                                <div className="rounded-xl px-3 py-4 text-[11px] text-center bg-black/15">
+                                  Foto tidak lagi tersedia atau sudah terhapus otomatis dari database.
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setLightboxImage({
+                                      src: msg.imageUrl!,
+                                      caption: `${msg.senderName} · ${formatChatTime(msg.createdAt)}`,
+                                    })
+                                  }
+                                  className="block w-full text-left overflow-hidden rounded-xl border border-white/15 focus:outline-none"
+                                >
+                                  <img
+                                    src={msg.imageUrl}
+                                    alt={`Foto obrolan dari ${msg.senderName}`}
+                                    loading="lazy"
+                                    onError={() =>
+                                      setFailedImageIds((prev) => ({ ...prev, [msg.id]: true }))
+                                    }
+                                    className="max-h-64 w-full max-w-[280px] object-cover cursor-zoom-in block"
+                                  />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {msg.text && <div>{renderSafeMessageText(msg.text)}</div>}
                         </div>
                         <span
                           className="text-[10px] mt-1 px-1"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           {isMine ? 'Anda' : msg.senderName} · {formatChatTime(msg.createdAt)}
+                          {remainingLabel ? ` · ${remainingLabel}` : ''}
                         </span>
                       </div>
                     );
@@ -573,10 +967,98 @@ export const ChatView: React.FC<ChatViewProps> = ({
               {/* COMPOSER */}
               <form
                 onSubmit={handleSubmitMessage}
-                className="pt-3 border-t space-y-2"
+                className="pt-3 border-t space-y-2.5"
                 style={{ borderColor: 'var(--border-control)' }}
               >
+                {/* WATERMARKED PHOTO PREVIEW BEFORE SEND */}
+                {pendingPhoto && (
+                  <div className="surface-inset rounded-2xl p-2.5 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightboxImage({
+                          src: pendingPhoto.dataUrl,
+                          caption: 'Pratinjau foto ber-watermark sebelum dikirim',
+                        })
+                      }
+                      className="shrink-0 rounded-xl overflow-hidden border"
+                      style={{ borderColor: 'var(--border-control)' }}
+                    >
+                      <img
+                        src={pendingPhoto.dataUrl}
+                        alt="Pratinjau foto ber-watermark"
+                        className="w-16 h-16 object-cover cursor-zoom-in block"
+                      />
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-extrabold truncate">
+                        Foto siap dikirim ({pendingPhoto.source === 'camera' ? 'Kamera' : 'Galeri'})
+                      </p>
+                      <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                        Watermark otomatis terpasang: {currentUser.name} · Jam &amp; Tanggal · {footerUrl}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPendingPhoto(null)}
+                      disabled={isBusySending}
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile shrink-0 min-h-0"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                )}
+
+                {/* MEDIA BUTTONS + FOOTER URL TOGGLE */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenCamera}
+                      disabled={isBusySending}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile inline-flex items-center gap-1.5 min-h-0 disabled:opacity-50"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2"
+                          d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"
+                        />
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2"
+                          d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"
+                        />
+                      </svg>
+                      <span>Kamera</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => galleryInputRef.current?.click()}
+                      disabled={isBusySending}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold btn-tactile inline-flex items-center gap-1.5 min-h-0 disabled:opacity-50"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2"
+                          d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
+                        />
+                      </svg>
+                      <span>Galeri Foto</span>
+                    </button>
+
+                    {processingPhoto && (
+                      <span className="text-[11px] font-semibold" style={{ color: 'var(--accent)' }}>
+                        Memasang watermark...
+                      </span>
+                    )}
+                  </div>
+
                   <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -585,11 +1067,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       className="rounded"
                     />
                     <span style={{ color: 'var(--text-secondary)' }}>
-                      Sertakan URL di akhir pesan:{' '}
-                      <strong className="font-mono">{footerUrl}</strong>
+                      URL akhir pesan: <strong className="font-mono">{footerUrl}</strong>
                     </span>
                   </label>
-                  <span style={{ color: 'var(--text-muted)' }}>{draft.length}/1000</span>
                 </div>
 
                 <div className="flex items-end gap-2">
@@ -601,18 +1081,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
-                        handleSubmitMessage(e);
+                        void handleSubmitMessage(e);
                       }
                     }}
-                    placeholder={`Tulis pesan untuk ${activePeer.name}... (Enter untuk kirim)`}
+                    placeholder={
+                      pendingPhoto
+                        ? 'Tambahkan keterangan foto (opsional)...'
+                        : `Tulis pesan untuk ${activePeer.name}... (Enter untuk kirim)`
+                    }
                     className="flex-1 px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm field-control resize-none"
                   />
                   <button
                     type="submit"
-                    disabled={sending || !draft.trim()}
+                    disabled={isBusySending || (!draft.trim() && !pendingPhoto)}
                     className="px-4 py-3 rounded-2xl text-xs font-extrabold btn-cta disabled:opacity-50 shrink-0"
                   >
-                    {sending ? 'Mengirim...' : 'Kirim'}
+                    {uploadingPhoto
+                      ? 'Mengunggah...'
+                      : sending
+                        ? 'Mengirim...'
+                        : 'Kirim'}
                   </button>
                 </div>
               </form>
@@ -620,6 +1108,132 @@ export const ChatView: React.FC<ChatViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* LIVE CAMERA CAPTURE MODAL (DESKTOP / IN-APP CAMERA) */}
+      {cameraModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Kamera Obrolan NadiDonor"
+        >
+          <div className="surface-card rounded-3xl p-4 sm:p-5 w-full max-w-lg space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold">Ambil Foto dari Kamera</h3>
+                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Watermark otomatis ({currentUser.name} · Jam &amp; Tanggal · {footerUrl}) langsung ditambahkan saat foto diambil.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeCameraModal}
+                className="px-3 py-1.5 rounded-xl text-xs font-extrabold btn-tactile min-h-0"
+              >
+                Tutup
+              </button>
+            </div>
+
+            {cameraError ? (
+              <div className="surface-inset rounded-2xl p-5 text-center space-y-3">
+                <p className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  {cameraError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeCameraModal();
+                    cameraInputRef.current?.click();
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold btn-cta"
+                >
+                  Pilih / Ambil dari Perangkat
+                </button>
+              </div>
+            ) : (
+              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] flex items-center justify-center">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full h-full object-cover"
+                />
+                {!cameraReady && (
+                  <span className="absolute text-xs font-bold text-white/80">
+                    Menghubungkan kamera...
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  setCameraFacing((prev) => (prev === 'environment' ? 'user' : 'environment'))
+                }
+                disabled={Boolean(cameraError)}
+                className="px-3.5 py-2 rounded-xl text-xs font-extrabold btn-tactile disabled:opacity-50"
+              >
+                Ganti Kamera ({cameraFacing === 'environment' ? 'Belakang' : 'Depan'})
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeCameraModal();
+                    cameraInputRef.current?.click();
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold btn-tactile"
+                >
+                  Kamera HP / File
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCaptureFromLiveCamera}
+                  disabled={!cameraReady || processingPhoto}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold btn-cta disabled:opacity-50"
+                >
+                  {processingPhoto ? 'Memproses...' : 'Ambil Foto'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PHOTO LIGHTBOX MODAL */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="max-w-3xl w-full flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.caption || 'Foto obrolan'}
+              className="max-h-[80vh] w-auto max-w-full rounded-2xl shadow-2xl object-contain"
+            />
+            <div className="flex items-center justify-between gap-4 w-full max-w-lg text-white text-xs">
+              <span className="truncate opacity-85">{lightboxImage.caption}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 font-extrabold shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

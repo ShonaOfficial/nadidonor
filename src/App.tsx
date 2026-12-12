@@ -1178,10 +1178,12 @@ export default function App() {
             onSelectConversation={(id) => directChat.setActiveConversationId(id)}
             onStartConversation={directChat.startConversation}
             onSendMessage={directChat.sendMessage}
+            onUpdateRetention={directChat.updateConversationRetention}
             onMarkRead={(id) => void directChat.markRead(id)}
             onSendTyping={directChat.sendTyping}
             onRefresh={() => void directChat.refreshConversations()}
             onOpenAuthModal={() => openAuthModal('login')}
+            onShowToast={showToast}
           />
         )}
 

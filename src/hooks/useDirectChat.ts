@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AuthUser, ChatConversation, ChatMessage } from '../types/nadidonor';
+import type {
+  AuthUser,
+  ChatAutoDeleteHours,
+  ChatConversation,
+  ChatMessage,
+} from '../types/nadidonor';
+import { getChatAutoDeleteLabel } from '../utils/chatRetention';
 
 export interface StartChatPayload {
   targetUserId?: string;
@@ -7,6 +13,12 @@ export interface StartChatPayload {
   requestId?: string;
   contextLabel?: string;
   initialMessage?: string;
+}
+
+export interface SendChatMessagePayload {
+  text?: string;
+  imageMediaId?: string;
+  imageSource?: 'camera' | 'gallery';
 }
 
 interface WsIncomingEvent {
@@ -42,31 +54,42 @@ export function useDirectChat(
   activeConvIdRef.current = activeConversationId;
   currentUserRef.current = currentUser;
 
-  const mergeConversation = useCallback((incoming: ChatConversation) => {
-    setConversations((prev) => {
-      const idx = prev.findIndex((c) => c.id === incoming.id);
-      if (idx < 0) {
-        return [incoming, ...prev].sort((a, b) =>
-          (b.updatedAt || '').localeCompare(a.updatedAt || '')
+  const mergeConversation = useCallback(
+    (incoming: ChatConversation, options?: { replaceMessages?: boolean }) => {
+      setConversations((prev) => {
+        const idx = prev.findIndex((c) => c.id === incoming.id);
+        const incomingMessages = [...(incoming.messages || [])].sort((a, b) =>
+          a.createdAt.localeCompare(b.createdAt)
         );
-      }
-      const existing = prev[idx];
-      const msgMap = new Map<string, ChatMessage>();
-      for (const m of existing.messages || []) msgMap.set(m.id, m);
-      for (const m of incoming.messages || []) msgMap.set(m.id, m);
-      const mergedMessages = Array.from(msgMap.values()).sort((a, b) =>
-        a.createdAt.localeCompare(b.createdAt)
-      );
-      const nextConv: ChatConversation = {
-        ...existing,
-        ...incoming,
-        messages: mergedMessages,
-      };
-      const copy = [...prev];
-      copy[idx] = nextConv;
-      return copy.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-    });
-  }, []);
+        if (idx < 0) {
+          return [{ ...incoming, messages: incomingMessages }, ...prev].sort((a, b) =>
+            (b.updatedAt || '').localeCompare(a.updatedAt || '')
+          );
+        }
+        const existing = prev[idx];
+        let nextMessages: ChatMessage[];
+        if (options?.replaceMessages) {
+          nextMessages = incomingMessages;
+        } else {
+          const msgMap = new Map<string, ChatMessage>();
+          for (const m of existing.messages || []) msgMap.set(m.id, m);
+          for (const m of incomingMessages) msgMap.set(m.id, m);
+          nextMessages = Array.from(msgMap.values()).sort((a, b) =>
+            a.createdAt.localeCompare(b.createdAt)
+          );
+        }
+        const nextConv: ChatConversation = {
+          ...existing,
+          ...incoming,
+          messages: nextMessages,
+        };
+        const copy = [...prev];
+        copy[idx] = nextConv;
+        return copy.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      });
+    },
+    []
+  );
 
   const refreshConversations = useCallback(async () => {
     if (!currentUserRef.current) {
@@ -140,7 +163,7 @@ export function useDirectChat(
           onNotify?.('Tidak Dapat Membuka Obrolan', data.error || 'Gagal memulai obrolan.', true);
           return null;
         }
-        mergeConversation(data.conversation);
+        mergeConversation(data.conversation, { replaceMessages: true });
         setActiveConversationId(data.conversation.id);
         return data.conversation;
       } catch {
@@ -152,9 +175,18 @@ export function useDirectChat(
   );
 
   const sendMessage = useCallback(
-    async (conversationId: string, text: string): Promise<boolean> => {
-      const clean = text.trim();
-      if (!clean || !currentUserRef.current) return false;
+    async (
+      conversationId: string,
+      payload: string | SendChatMessagePayload
+    ): Promise<boolean> => {
+      if (!currentUserRef.current) return false;
+      const normalized: SendChatMessagePayload =
+        typeof payload === 'string' ? { text: payload } : payload;
+      const cleanText = (normalized.text || '').trim();
+      const imageMediaId = (normalized.imageMediaId || '').trim() || undefined;
+      const imageSource = normalized.imageSource;
+      if (!cleanText && !imageMediaId) return false;
+
       setSending(true);
       try {
         const res = await fetch(
@@ -163,7 +195,10 @@ export function useDirectChat(
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'same-origin',
-            body: JSON.stringify({ text: clean }),
+            body: JSON.stringify({
+              text: cleanText,
+              ...(imageMediaId ? { imageMediaId, imageSource } : {}),
+            }),
           }
         );
         const data = (await res.json().catch(() => ({}))) as {
@@ -174,13 +209,70 @@ export function useDirectChat(
           onNotify?.('Pesan Gagal Terkirim', data.error || 'Tidak dapat mengirim pesan.', true);
           return false;
         }
-        mergeConversation(data.conversation);
+        mergeConversation(data.conversation, { replaceMessages: true });
         return true;
       } catch {
         onNotify?.('Gagal Terhubung', 'Terjadi kesalahan jaringan saat mengirim pesan.', true);
         return false;
       } finally {
         setSending(false);
+      }
+    },
+    [mergeConversation, onNotify]
+  );
+
+  const updateConversationRetention = useCallback(
+    async (
+      conversationId: string,
+      autoDeleteHours: ChatAutoDeleteHours
+    ): Promise<boolean> => {
+      if (!currentUserRef.current || !conversationId) return false;
+      try {
+        const res = await fetch(
+          `/api/chat/conversations/${encodeURIComponent(conversationId)}/retention`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ autoDeleteHours }),
+          }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          conversation?: ChatConversation;
+          prunedMessagesCount?: number;
+          deletedMediaCount?: number;
+          error?: string;
+        };
+        if (!res.ok || !data.conversation) {
+          onNotify?.(
+            'Gagal Mengubah Jadwal Hapus',
+            data.error || 'Tidak dapat memperbarui jadwal hapus otomatis.',
+            true
+          );
+          return false;
+        }
+        mergeConversation(data.conversation, { replaceMessages: true });
+        const label = getChatAutoDeleteLabel(autoDeleteHours);
+        const prunedMsg = data.prunedMessagesCount || 0;
+        const prunedMedia = data.deletedMediaCount || 0;
+        const cleanupDetail =
+          prunedMsg > 0 || prunedMedia > 0
+            ? ` (${prunedMsg} pesan & ${prunedMedia} foto kedaluwarsa langsung dibersihkan dari database.)`
+            : '';
+        onNotify?.(
+          'Jadwal Hapus Otomatis Diperbarui',
+          autoDeleteHours === 0
+            ? 'Hapus otomatis dinonaktifkan untuk percakapan ini.'
+            : `Pesan & foto di percakapan ini akan terhapus otomatis dari database setelah ${label}.${cleanupDetail}`
+        );
+        return true;
+      } catch {
+        onNotify?.(
+          'Gagal Terhubung',
+          'Terjadi kesalahan jaringan saat memperbarui jadwal hapus otomatis.',
+          true
+        );
+        return false;
       }
     },
     [mergeConversation, onNotify]
@@ -252,9 +344,9 @@ export function useDirectChat(
               setOnlineUserIds(data.onlineUserIds);
             }
           } else if (data.type === 'chat:conversation' && data.conversation) {
-            mergeConversation(data.conversation);
+            mergeConversation(data.conversation, { replaceMessages: true });
           } else if (data.type === 'chat:message' && data.conversation) {
-            mergeConversation(data.conversation);
+            mergeConversation(data.conversation, { replaceMessages: true });
             const msg = data.message;
             if (
               msg &&
@@ -264,10 +356,14 @@ export function useDirectChat(
               if (activeConvIdRef.current === data.conversation.id) {
                 markRead(data.conversation.id);
               } else {
-                onNotify?.(
-                  `Pesan baru dari ${msg.senderName}`,
-                  msg.text.length > 72 ? `${msg.text.slice(0, 72)}...` : msg.text
-                );
+                const previewText = msg.text
+                  ? msg.text.length > 72
+                    ? `${msg.text.slice(0, 72)}...`
+                    : msg.text
+                  : msg.imageUrl
+                    ? 'Mengirim foto dengan watermark'
+                    : 'Pesan baru';
+                onNotify?.(`Pesan baru dari ${msg.senderName}`, previewText);
               }
             }
           } else if (data.type === 'chat:read' && data.conversationId && data.userId && data.readAt) {
@@ -366,6 +462,7 @@ export function useDirectChat(
     refreshConversations,
     startConversation,
     sendMessage,
+    updateConversationRetention,
     markRead,
     sendTyping,
   };

@@ -28,6 +28,10 @@ import { formatRupiah, sanitizeDigitsOnly } from '../utils/donation';
 import { uploadMediaToServer } from '../utils/mediaUpload';
 import { renderChatTemplate, resolveChatFooterUrl } from '../utils/whatsappChat';
 import {
+  CHAT_AUTO_DELETE_OPTIONS,
+  parseChatAutoDeleteHours,
+} from '../utils/chatRetention';
+import {
   buildAdsenseMetaTagHtml,
   buildDefaultAdsTxtLine,
   extractAdsensePublisherId,
@@ -2618,6 +2622,31 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
               <div>
                 <label className="block text-xs font-extrabold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Jadwal Hapus Otomatis Default Obrolan &amp; Foto (Database)
+                </label>
+                <select
+                  value={chatForm.defaultAutoDeleteHours ?? 168}
+                  onChange={(e) => {
+                    const parsed = parseChatAutoDeleteHours(e.target.value);
+                    if (parsed !== null) {
+                      setChatForm((prev) => ({ ...prev, defaultAutoDeleteHours: parsed }));
+                    }
+                  }}
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-bold"
+                >
+                  {CHAT_AUTO_DELETE_OPTIONS.map((opt) => (
+                    <option key={opt.hours} value={opt.hours}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                  Menjadi jadwal bawaan untuk percakapan baru. Pengguna tetap dapat mengatur jadwal hapus otomatis (24 Jam, 3 Hari, 7 Hari, 14 Hari, 30 Hari, atau Nonaktif) per obrolan, dan pesan beserta fotonya akan dihapus permanen dari database sesuai jadwal.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold mb-1" style={{ color: 'var(--text-secondary)' }}>
                   URL Wajib di Akhir Pesan (WA &amp; Obrolan) *
                 </label>
                 <input
@@ -2629,7 +2658,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono"
                 />
                 <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
-                  Tautan ini selalu dipastikan tampil di bagian paling akhir pesan WhatsApp meskipun tidak ditulis di dalam template.
+                  Tautan ini selalu dipastikan tampil di bagian paling akhir pesan WhatsApp dan otomatis terpasang di watermark foto obrolan.
                 </p>
               </div>
 

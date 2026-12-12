@@ -30,16 +30,19 @@ import {
 import {
   appendAuditLog,
   deleteMediaAsset,
+  deleteMediaAssetsByIds,
   deleteUserInD1,
   getMediaAsset,
   hydrateStoreFromD1,
   listMediaAssets,
   loadStore,
+  pruneOrphanChatPhotos,
   saveMediaAsset,
   saveStore,
   toPublicUser,
   type AuthProvider,
   type MediaPurpose,
+  type NadiDonorStore,
   type ServerUser,
 } from './server/store.ts';
 import {
@@ -77,6 +80,17 @@ import {
   validateAndMergeDonationSettings,
 } from './src/utils/donation.ts';
 import { validateAndMergeChatSettings } from './src/utils/chatSettings.ts';
+import {
+  computeMessageExpiresAt,
+  getChatAutoDeleteLabel,
+  parseChatAutoDeleteHours,
+  pruneExpiredChatConversations,
+} from './src/utils/chatRetention.ts';
+import {
+  computeMessageExpiresAt,
+  parseChatAutoDeleteHours,
+  pruneExpiredChatConversations,
+} from './src/utils/chatRetention.ts';
 import {
   extractAdsensePublisherId,
   injectAdsenseIntoHtml,
@@ -1023,7 +1037,11 @@ app.post('/api/media/upload', requireOriginForMutation, requireAuth, async (req,
   }
 
   const purpose: MediaPurpose =
-    body.purpose === 'request_doc' || body.purpose === 'general' ? body.purpose : 'avatar';
+    body.purpose === 'request_doc' ||
+    body.purpose === 'chat_photo' ||
+    body.purpose === 'general'
+      ? body.purpose
+      : 'avatar';
   const safeFilename =
     typeof body.filename === 'string' && body.filename.trim()
       ? body.filename.trim().replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)
@@ -2803,12 +2821,53 @@ function serializeConversationForUser(
   };
 }
 
+function collectReferencedChatMediaIds(conversations: ChatConversation[]): Set<string> {
+  const ids = new Set<string>();
+  for (const conv of conversations) {
+    for (const m of conv.messages || []) {
+      if (m.imageMediaId) {
+        ids.add(m.imageMediaId);
+      } else if (typeof m.imageUrl === 'string' && m.imageUrl.startsWith('/api/media/')) {
+        const derived = m.imageUrl.slice('/api/media/'.length).trim();
+        if (derived) ids.add(derived);
+      }
+    }
+  }
+  return ids;
+}
+
+async function enforceChatRetentionAndCleanup(
+  store: NadiDonorStore,
+  options: { pruneOrphans?: boolean } = {}
+): Promise<void> {
+  const defaultHours =
+    parseChatAutoDeleteHours(store.chatSettings?.defaultAutoDeleteHours) ??
+    DEFAULT_CHAT_SETTINGS.defaultAutoDeleteHours ??
+    168;
+  const pruned = pruneExpiredChatConversations(store.conversations || [], defaultHours);
+  if (pruned.changed) {
+    store.conversations = pruned.conversations;
+    saveStore(store);
+    if (pruned.expiredMediaIds.length > 0) {
+      await deleteMediaAssetsByIds(pruned.expiredMediaIds).catch((err) => {
+        console.error('Failed to delete expired chat media:', err);
+      });
+    }
+  }
+  if (options.pruneOrphans || pruned.changed) {
+    const referenced = collectReferencedChatMediaIds(store.conversations || []);
+    await pruneOrphanChatPhotos(referenced).catch((err) => {
+      console.error('Failed to prune orphan chat photos:', err);
+    });
+  }
+}
+
 app.get('/api/chat/settings', (_req, res) => {
   const store = loadStore();
-  res.json({ chatSettings: store.chatSettings || DEFAULT_CHAT_SETTINGS });
+  res.json({ chatSettings: { ...DEFAULT_CHAT_SETTINGS, ...(store.chatSettings || {}) } });
 });
 
-app.patch('/api/admin/chat-settings', requireOriginForMutation, requireAdmin, (req, res) => {
+app.patch('/api/admin/chat-settings', requireOriginForMutation, requireAdmin, async (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const store = loadStore();
   const body = (req.body || {}) as Partial<Record<keyof ChatSettings, unknown>>;
@@ -2824,15 +2883,17 @@ app.patch('/api/admin/chat-settings', requireOriginForMutation, requireAdmin, (r
     currentUser.id,
     currentUser.name,
     'ADMIN_CHAT_SETTINGS_UPDATE',
-    `Memperbarui pengaturan obrolan & template WA (URL akhir: ${settings.chatFooterUrl})`
+    `Memperbarui pengaturan obrolan & template WA (URL akhir: ${settings.chatFooterUrl}, auto-hapus default: ${settings.defaultAutoDeleteHours ?? 168} jam)`
   );
   saveStore(store);
+  await enforceChatRetentionAndCleanup(store, { pruneOrphans: true });
   res.json({ chatSettings: store.chatSettings });
 });
 
-app.get('/api/chat/conversations', requireAuth, (req, res) => {
+app.get('/api/chat/conversations', requireAuth, async (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const store = loadStore();
+  await enforceChatRetentionAndCleanup(store);
   const list = (store.conversations || [])
     .filter((c) => Array.isArray(c.participantIds) && c.participantIds.includes(currentUser.id))
     .map((c) => serializeConversationForUser(c, currentUser.id, store.users, store.donors))
@@ -2841,14 +2902,15 @@ app.get('/api/chat/conversations', requireAuth, (req, res) => {
   res.json({
     conversations: list,
     onlineUserIds: getOnlineChatUserIds(),
-    chatSettings: store.chatSettings || DEFAULT_CHAT_SETTINGS,
+    chatSettings: { ...DEFAULT_CHAT_SETTINGS, ...(store.chatSettings || {}) },
   });
 });
 
-app.post('/api/chat/conversations', requireOriginForMutation, requireAuth, (req, res) => {
+app.post('/api/chat/conversations', requireOriginForMutation, requireAuth, async (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const store = loadStore();
-  const chatSettings = store.chatSettings || DEFAULT_CHAT_SETTINGS;
+  await enforceChatRetentionAndCleanup(store);
+  const chatSettings = { ...DEFAULT_CHAT_SETTINGS, ...(store.chatSettings || {}) };
   if (chatSettings.inAppChatEnabled === false) {
     res.status(403).json({ error: 'Fitur obrolan langsung sedang dinonaktifkan oleh Administrator.' });
     return;
@@ -2938,6 +3000,8 @@ app.post('/api/chat/conversations', requireOriginForMutation, requireAuth, (req,
   );
 
   const now = new Date().toISOString();
+  const defaultHours =
+    parseChatAutoDeleteHours(chatSettings.defaultAutoDeleteHours) ?? 168;
   let created = false;
   if (!conv) {
     conv = {
@@ -2950,6 +3014,7 @@ app.post('/api/chat/conversations', requireOriginForMutation, requireAuth, (req,
       contextLabel: resolvedContextLabel || undefined,
       donorId: resolvedDonorId,
       requestId: resolvedRequestId,
+      autoDeleteHours: defaultHours,
       messages: [],
       lastReadAt: {
         [currentUser.id]: now,
@@ -2963,6 +3028,7 @@ app.post('/api/chat/conversations', requireOriginForMutation, requireAuth, (req,
     if (resolvedContextLabel) conv.contextLabel = resolvedContextLabel;
     if (resolvedDonorId) conv.donorId = resolvedDonorId;
     if (resolvedRequestId) conv.requestId = resolvedRequestId;
+    if (conv.autoDeleteHours === undefined) conv.autoDeleteHours = defaultHours;
     conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
   }
 
@@ -2981,6 +3047,7 @@ app.post('/api/chat/conversations', requireOriginForMutation, requireAuth, (req,
       senderAvatarUrl: currentUser.avatarUrl || '',
       text: initialText,
       createdAt: now,
+      expiresAt: computeMessageExpiresAt(now, conv.autoDeleteHours),
     };
     conv.messages = [...(conv.messages || []), sentMessage].slice(-300);
     conv.updatedAt = now;
@@ -3028,10 +3095,11 @@ app.post('/api/chat/conversations', requireOriginForMutation, requireAuth, (req,
   });
 });
 
-app.post('/api/chat/conversations/:id/messages', requireOriginForMutation, requireAuth, (req, res) => {
+app.post('/api/chat/conversations/:id/messages', requireOriginForMutation, requireAuth, async (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const store = loadStore();
-  const chatSettings = store.chatSettings || DEFAULT_CHAT_SETTINGS;
+  await enforceChatRetentionAndCleanup(store);
+  const chatSettings = { ...DEFAULT_CHAT_SETTINGS, ...(store.chatSettings || {}) };
   if (chatSettings.inAppChatEnabled === false) {
     res.status(403).json({ error: 'Fitur obrolan langsung sedang dinonaktifkan oleh Administrator.' });
     return;
@@ -3048,9 +3116,16 @@ app.post('/api/chat/conversations/:id/messages', requireOriginForMutation, requi
     return;
   }
 
-  const text = sanitizeChatText((req.body as { text?: unknown })?.text);
-  if (!text) {
-    res.status(400).json({ error: 'Pesan tidak boleh kosong.' });
+  const body = (req.body || {}) as {
+    text?: unknown;
+    imageMediaId?: unknown;
+    imageSource?: unknown;
+  };
+  const text = sanitizeChatText(body.text);
+  const rawMediaId = typeof body.imageMediaId === 'string' ? body.imageMediaId.trim() : '';
+
+  if (!text && !rawMediaId) {
+    res.status(400).json({ error: 'Tulis pesan atau lampirkan foto terlebih dahulu.' });
     return;
   }
   if (text.length > 1000) {
@@ -3058,7 +3133,37 @@ app.post('/api/chat/conversations/:id/messages', requireOriginForMutation, requi
     return;
   }
 
+  let verifiedMediaId: string | undefined;
+  let verifiedImageUrl: string | undefined;
+  let imageSource: 'camera' | 'gallery' | undefined;
+  if (rawMediaId) {
+    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(rawMediaId)) {
+      res.status(400).json({ error: 'ID media foto tidak valid.' });
+      return;
+    }
+    const asset = await getMediaAsset(rawMediaId);
+    if (!asset || asset.ownerUserId !== currentUser.id) {
+      res.status(403).json({ error: 'Foto tidak ditemukan atau bukan milik akun Anda.' });
+      return;
+    }
+    if (asset.purpose !== 'chat_photo') {
+      res.status(400).json({ error: 'Media yang dilampirkan bukan foto obrolan yang valid.' });
+      return;
+    }
+    verifiedMediaId = asset.id;
+    verifiedImageUrl = `/api/media/${asset.id}`;
+    imageSource = body.imageSource === 'camera' ? 'camera' : 'gallery';
+  }
+
   const now = new Date().toISOString();
+  const effectiveHours =
+    conv.autoDeleteHours !== undefined
+      ? (parseChatAutoDeleteHours(conv.autoDeleteHours) ?? 168)
+      : (parseChatAutoDeleteHours(chatSettings.defaultAutoDeleteHours) ?? 168);
+  if (conv.autoDeleteHours === undefined) {
+    conv.autoDeleteHours = effectiveHours;
+  }
+
   const msg: ChatMessage = {
     id: `MSG-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
     conversationId: conv.id,
@@ -3066,10 +3171,25 @@ app.post('/api/chat/conversations/:id/messages', requireOriginForMutation, requi
     senderName: currentUser.name,
     senderAvatarUrl: currentUser.avatarUrl || '',
     text,
+    imageUrl: verifiedImageUrl,
+    imageMediaId: verifiedMediaId,
+    imageSource,
     createdAt: now,
+    expiresAt: computeMessageExpiresAt(now, effectiveHours),
   };
 
-  conv.messages = [...(conv.messages || []), msg].slice(-300);
+  const combined = [...(conv.messages || []), msg];
+  const overflowCount = Math.max(0, combined.length - 300);
+  if (overflowCount > 0) {
+    const droppedMediaIds = combined
+      .slice(0, overflowCount)
+      .map((m) => m.imageMediaId)
+      .filter((id): id is string => Boolean(id));
+    if (droppedMediaIds.length > 0) {
+      await deleteMediaAssetsByIds(droppedMediaIds).catch(() => {});
+    }
+  }
+  conv.messages = combined.slice(-300);
   conv.updatedAt = now;
   conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
   saveStore(store);
@@ -3108,9 +3228,77 @@ app.post('/api/chat/conversations/:id/messages', requireOriginForMutation, requi
   });
 });
 
-app.patch('/api/chat/conversations/:id/read', requireOriginForMutation, requireAuth, (req, res) => {
+app.patch('/api/chat/conversations/:id/retention', requireOriginForMutation, requireAuth, async (req, res) => {
   const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
   const store = loadStore();
+  const convId = String(req.params['id'] || '');
+  const conv = (store.conversations || []).find((c) => c.id === convId);
+  if (!conv) {
+    res.status(404).json({ error: 'Percakapan tidak ditemukan.' });
+    return;
+  }
+  if (!conv.participantIds.includes(currentUser.id)) {
+    res.status(403).json({ error: 'Anda tidak memiliki akses ke percakapan ini.' });
+    return;
+  }
+
+  const parsedHours = parseChatAutoDeleteHours((req.body as { autoDeleteHours?: unknown })?.autoDeleteHours);
+  if (parsedHours === null) {
+    res.status(400).json({
+      error: 'Pilihan hapus otomatis tidak valid. Pilih: 24 Jam, 3 Hari, 7 Hari, 14 Hari, 30 Hari, atau Nonaktif.',
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  conv.autoDeleteHours = parsedHours;
+  conv.autoDeleteUpdatedBy = currentUser.name;
+  conv.autoDeleteUpdatedAt = now;
+
+  // Recompute expiresAt for existing messages in this conversation so shorter windows prune DB immediately
+  conv.messages = (conv.messages || []).map((m) => ({
+    ...m,
+    expiresAt: computeMessageExpiresAt(m.createdAt, parsedHours),
+  }));
+
+  saveStore(store);
+  await enforceChatRetentionAndCleanup(store, { pruneOrphans: true });
+
+  const survivingConv = (store.conversations || []).find((c) => c.id === convId) || conv;
+  const serializedForSender = serializeConversationForUser(
+    survivingConv,
+    currentUser.id,
+    store.users,
+    store.donors
+  );
+  const otherUserId = survivingConv.participantIds.find((pid) => pid !== currentUser.id);
+  sendChatEventToUsers([currentUser.id], {
+    type: 'chat:conversation',
+    conversation: serializedForSender,
+  });
+  if (otherUserId) {
+    const serializedForOther = serializeConversationForUser(
+      survivingConv,
+      otherUserId,
+      store.users,
+      store.donors
+    );
+    sendChatEventToUsers([otherUserId], {
+      type: 'chat:conversation',
+      conversation: serializedForOther,
+    });
+  }
+
+  res.json({
+    conversation: serializedForSender,
+    autoDeleteHours: parsedHours,
+  });
+});
+
+app.patch('/api/chat/conversations/:id/read', requireOriginForMutation, requireAuth, async (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  await enforceChatRetentionAndCleanup(store);
   const convId = String(req.params['id'] || '');
   const conv = (store.conversations || []).find((c) => c.id === convId);
   if (!conv) {
@@ -3638,8 +3826,18 @@ async function startServer() {
     }
   });
 
+  // Periodic background sweep to prune expired chat messages and delete expired chat photos from DB
+  const retentionTimer = setInterval(() => {
+    const latestStore = loadStore();
+    void enforceChatRetentionAndCleanup(latestStore, { pruneOrphans: true });
+  }, 5 * 60 * 1000);
+  retentionTimer.unref?.();
+
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`NadiDonor full-stack server listening on http://0.0.0.0:${port}`);
+    // Run an initial retention cleanup pass on startup
+    const initialStore = loadStore();
+    void enforceChatRetentionAndCleanup(initialStore, { pruneOrphans: true });
   });
 }
 
