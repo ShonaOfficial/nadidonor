@@ -1,5 +1,6 @@
 import {
   BLOOD_TYPES,
+  DEFAULT_CHAT_SETTINGS,
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
   DEFAULT_EVENTS,
@@ -14,6 +15,10 @@ import type {
   BloodStockItem,
   BloodType,
   BookingTicket,
+  ChatConversation,
+  ChatMessage,
+  ChatParticipantSummary,
+  ChatSettings,
   DonationComment,
   DonationSettings,
   Donor,
@@ -28,6 +33,7 @@ import {
   maskPublicDonationComment,
   validateAndMergeDonationSettings,
 } from '../src/utils/donation';
+import { validateAndMergeChatSettings } from '../src/utils/chatSettings';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -2113,6 +2119,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           nik: isAdmin ? d.nik : d.nik ? `${d.nik.slice(0, 6)}000000${d.nik.slice(-4)}` : '',
         };
       });
+      const savedChatSettings = await getCollection<ChatSettings>(
+        env,
+        'chatSettings',
+        DEFAULT_CHAT_SETTINGS
+      );
       return jsonResponse({
         donors: safeDonors,
         requests,
@@ -2125,7 +2136,335 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           ...savedDonationSettings,
           accounts: Array.isArray(savedDonationSettings.accounts) ? savedDonationSettings.accounts : [],
         },
+        chatSettings: { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings },
       });
+    }
+
+    // ---------------------------------------------------------------------
+    // DIRECT CHAT & WHATSAPP TEMPLATE ROUTES
+    // ---------------------------------------------------------------------
+    if (method === 'GET' && pathname === '/api/chat/settings') {
+      const savedChatSettings = await getCollection<ChatSettings>(
+        env,
+        'chatSettings',
+        DEFAULT_CHAT_SETTINGS
+      );
+      return jsonResponse({ chatSettings: { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings } });
+    }
+
+    if (pathname.startsWith('/api/chat/conversations')) {
+      const currentUser = await getAuthenticatedUser(request, env);
+      if (!currentUser) {
+        return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      }
+
+      const sanitizeChatText = (raw: unknown): string =>
+        String(raw ?? '')
+          .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+          .trim();
+
+      const buildSummary = (u: WorkerUser, donorList: Donor[]): ChatParticipantSummary => {
+        const linked = donorList.find((d) => d.id === u.linkedDonorId || d.ownerUserId === u.id);
+        return {
+          id: u.id,
+          name: u.name,
+          avatarUrl: u.avatarUrl || linked?.avatarUrl || '',
+          bloodType: u.bloodType || linked?.bloodType,
+          city: u.city || linked?.city,
+          role: u.role,
+          donorId: linked?.id || u.linkedDonorId,
+        };
+      };
+
+      const serializeConv = (
+        conv: ChatConversation,
+        viewerId: string,
+        usersList: WorkerUser[],
+        donorList: Donor[]
+      ): ChatConversation => {
+        const participants: Record<string, ChatParticipantSummary> = {};
+        for (const pid of conv.participantIds) {
+          const u = usersList.find((x) => x.id === pid);
+          if (u) {
+            participants[pid] = buildSummary(u, donorList);
+          } else if (conv.participants?.[pid]) {
+            participants[pid] = conv.participants[pid];
+          } else {
+            participants[pid] = { id: pid, name: 'Pengguna NadiDonor' };
+          }
+        }
+        const lastRead = conv.lastReadAt?.[viewerId] || '';
+        const unreadCount = (conv.messages || []).filter(
+          (m) => m.senderUserId !== viewerId && (!lastRead || m.createdAt > lastRead)
+        ).length;
+        return {
+          ...conv,
+          participants,
+          messages: Array.isArray(conv.messages) ? conv.messages : [],
+          lastReadAt: conv.lastReadAt || {},
+          unreadCount,
+        };
+      };
+
+      if (method === 'GET' && pathname === '/api/chat/conversations') {
+        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
+        const allUsers = await listUsers(env);
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        const savedChatSettings = await getCollection<ChatSettings>(
+          env,
+          'chatSettings',
+          DEFAULT_CHAT_SETTINGS
+        );
+        const list = conversations
+          .filter((c) => Array.isArray(c.participantIds) && c.participantIds.includes(currentUser.id))
+          .map((c) => serializeConv(c, currentUser.id, allUsers, donors))
+          .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+        return jsonResponse({
+          conversations: list,
+          onlineUserIds: [],
+          chatSettings: { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings },
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/chat/conversations') {
+        const savedChatSettings = await getCollection<ChatSettings>(
+          env,
+          'chatSettings',
+          DEFAULT_CHAT_SETTINGS
+        );
+        const chatSettings = { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings };
+        if (chatSettings.inAppChatEnabled === false) {
+          return jsonResponse(
+            { error: 'Fitur obrolan langsung sedang dinonaktifkan oleh Administrator.' },
+            403
+          );
+        }
+
+        const b = (await request.json().catch(() => ({}))) as {
+          targetUserId?: string;
+          donorId?: string;
+          requestId?: string;
+          contextLabel?: string;
+          initialMessage?: string;
+        };
+
+        const allUsers = await listUsers(env);
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+
+        let resolvedTargetUserId = String(b.targetUserId || '').trim();
+        let resolvedContextLabel = String(b.contextLabel || '').trim().slice(0, 120);
+        const resolvedDonorId = String(b.donorId || '').trim() || undefined;
+        const resolvedRequestId = String(b.requestId || '').trim() || undefined;
+
+        if (!resolvedTargetUserId && resolvedDonorId) {
+          const donor = donors.find((d) => d.id === resolvedDonorId);
+          if (!donor) {
+            return jsonResponse({ error: 'Data pendonor tidak ditemukan.' }, 404);
+          }
+          const owner = allUsers.find(
+            (u) => u.id === donor.ownerUserId || u.linkedDonorId === donor.id
+          );
+          if (!owner) {
+            return jsonResponse(
+              {
+                error:
+                  'Pendonor ini didaftarkan hanya dengan nomor HP dan belum memiliki akun terdaftar. Silakan hubungi melalui WhatsApp.',
+              },
+              400
+            );
+          }
+          resolvedTargetUserId = owner.id;
+          if (!resolvedContextLabel) {
+            resolvedContextLabel = `Pendonor ${donor.bloodType} · ${donor.city}`;
+          }
+        }
+
+        if (!resolvedTargetUserId && resolvedRequestId) {
+          const reqItem = requests.find((r) => r.id === resolvedRequestId);
+          if (!reqItem) {
+            return jsonResponse({ error: 'Data permintaan darah tidak ditemukan.' }, 404);
+          }
+          if (!reqItem.createdByUserId) {
+            return jsonResponse(
+              {
+                error:
+                  'Pencari donor ini belum memiliki akun terdaftar. Silakan hubungi melalui WhatsApp.',
+              },
+              400
+            );
+          }
+          resolvedTargetUserId = reqItem.createdByUserId;
+          if (!resolvedContextLabel) {
+            resolvedContextLabel = `Permintaan ${reqItem.bloodType} · ${reqItem.patientName}`;
+          }
+        }
+
+        if (!resolvedTargetUserId) {
+          return jsonResponse({ error: 'Akun tujuan obrolan tidak valid.' }, 400);
+        }
+        if (resolvedTargetUserId === currentUser.id) {
+          return jsonResponse(
+            { error: 'Anda tidak dapat memulai obrolan dengan akun Anda sendiri.' },
+            400
+          );
+        }
+
+        const targetUser = allUsers.find(
+          (u) => u.id === resolvedTargetUserId && u.status !== 'suspended'
+        );
+        if (!targetUser) {
+          return jsonResponse(
+            {
+              error:
+                'Akun tujuan tidak ditemukan atau belum terdaftar aktif. Silakan hubungi melalui WhatsApp.',
+            },
+            404
+          );
+        }
+
+        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
+        let conv = conversations.find(
+          (c) =>
+            Array.isArray(c.participantIds) &&
+            c.participantIds.includes(currentUser.id) &&
+            c.participantIds.includes(targetUser.id)
+        );
+        const now = new Date().toISOString();
+        let created = false;
+        if (!conv) {
+          conv = {
+            id: `CHAT-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+            participantIds: [currentUser.id, targetUser.id],
+            participants: {
+              [currentUser.id]: buildSummary(currentUser, donors),
+              [targetUser.id]: buildSummary(targetUser, donors),
+            },
+            contextLabel: resolvedContextLabel || undefined,
+            donorId: resolvedDonorId,
+            requestId: resolvedRequestId,
+            messages: [],
+            lastReadAt: { [currentUser.id]: now },
+            createdAt: now,
+            updatedAt: now,
+          };
+          conversations.unshift(conv);
+          created = true;
+        } else {
+          if (resolvedContextLabel) conv.contextLabel = resolvedContextLabel;
+          if (resolvedDonorId) conv.donorId = resolvedDonorId;
+          if (resolvedRequestId) conv.requestId = resolvedRequestId;
+          conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
+        }
+
+        const initialText = sanitizeChatText(b.initialMessage);
+        if (initialText) {
+          if (initialText.length > 1000) {
+            return jsonResponse({ error: 'Pesan maksimal 1000 karakter.' }, 400);
+          }
+          const msg: ChatMessage = {
+            id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+            conversationId: conv.id,
+            senderUserId: currentUser.id,
+            senderName: currentUser.name,
+            senderAvatarUrl: currentUser.avatarUrl || '',
+            text: initialText,
+            createdAt: now,
+          };
+          conv.messages = [...(conv.messages || []), msg].slice(-300);
+          conv.updatedAt = now;
+          conv.lastReadAt[currentUser.id] = now;
+        }
+
+        await saveCollection(env, 'conversations', conversations);
+        return jsonResponse(
+          {
+            conversation: serializeConv(conv, currentUser.id, allUsers, donors),
+            created,
+          },
+          created ? 201 : 200
+        );
+      }
+
+      if (method === 'POST' && pathname.endsWith('/messages')) {
+        const savedChatSettings = await getCollection<ChatSettings>(
+          env,
+          'chatSettings',
+          DEFAULT_CHAT_SETTINGS
+        );
+        const chatSettings = { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings };
+        if (chatSettings.inAppChatEnabled === false) {
+          return jsonResponse(
+            { error: 'Fitur obrolan langsung sedang dinonaktifkan oleh Administrator.' },
+            403
+          );
+        }
+
+        const convId = decodeURIComponent(
+          pathname.slice('/api/chat/conversations/'.length, -'/messages'.length)
+        );
+        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
+        const conv = conversations.find((c) => c.id === convId);
+        if (!conv) {
+          return jsonResponse({ error: 'Percakapan tidak ditemukan.' }, 404);
+        }
+        if (!conv.participantIds.includes(currentUser.id)) {
+          return jsonResponse({ error: 'Anda tidak memiliki akses ke percakapan ini.' }, 403);
+        }
+
+        const body = (await request.json().catch(() => ({}))) as { text?: unknown };
+        const text = sanitizeChatText(body.text);
+        if (!text) {
+          return jsonResponse({ error: 'Pesan tidak boleh kosong.' }, 400);
+        }
+        if (text.length > 1000) {
+          return jsonResponse({ error: 'Pesan maksimal 1000 karakter.' }, 400);
+        }
+
+        const now = new Date().toISOString();
+        const msg: ChatMessage = {
+          id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+          conversationId: conv.id,
+          senderUserId: currentUser.id,
+          senderName: currentUser.name,
+          senderAvatarUrl: currentUser.avatarUrl || '',
+          text,
+          createdAt: now,
+        };
+        conv.messages = [...(conv.messages || []), msg].slice(-300);
+        conv.updatedAt = now;
+        conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
+        await saveCollection(env, 'conversations', conversations);
+
+        const allUsers = await listUsers(env);
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+        return jsonResponse(
+          {
+            message: msg,
+            conversation: serializeConv(conv, currentUser.id, allUsers, donors),
+          },
+          201
+        );
+      }
+
+      if (method === 'PATCH' && pathname.endsWith('/read')) {
+        const convId = decodeURIComponent(
+          pathname.slice('/api/chat/conversations/'.length, -'/read'.length)
+        );
+        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
+        const conv = conversations.find((c) => c.id === convId);
+        if (!conv) {
+          return jsonResponse({ error: 'Percakapan tidak ditemukan.' }, 404);
+        }
+        if (!conv.participantIds.includes(currentUser.id)) {
+          return jsonResponse({ error: 'Anda tidak memiliki akses ke percakapan ini.' }, 403);
+        }
+
+        const now = new Date().toISOString();
+        conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
+        await saveCollection(env, 'conversations', conversations);
+        return jsonResponse({ ok: true, readAt: now });
+      }
     }
 
     // ---------------------------------------------------------------------
@@ -3047,6 +3386,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       }
 
       const requests = await getCollection<BloodRequest[]>(env, 'requests', DEFAULT_REQUESTS);
+      const currentUser = await getAuthenticatedUser(request, env);
       const newReq: BloodRequest = {
         id: `REQ-${Math.floor(100 + Math.random() * 899)}`,
         patientName: b.patientName.trim().slice(0, 100),
@@ -3069,11 +3409,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         notes: (b.notes || '').trim().slice(0, 240),
         attachmentUrl: cleanAttachment || undefined,
         timeLabel: 'Baru saja',
+        createdAt: new Date().toISOString(),
+        createdByUserId: currentUser?.id,
+        createdByUserName: currentUser?.name,
         pledges: [],
       };
       requests.unshift(newReq);
       await saveCollection(env, 'requests', requests);
-      const currentUser = await getAuthenticatedUser(request, env);
       if (currentUser) {
         await appendAuditLog(
           env,
@@ -3654,6 +3996,33 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           `Memperbarui pengaturan SEO, verifikasi & AdSense (${settings.adsenseEnabled ? 'AdSense Aktif' : 'AdSense Nonaktif'})`
         );
         return jsonResponse({ siteSettings: settings });
+      }
+
+      if (method === 'PATCH' && pathname === '/api/admin/chat-settings') {
+        const currentSettings = await getCollection<ChatSettings>(
+          env,
+          'chatSettings',
+          DEFAULT_CHAT_SETTINGS
+        );
+        const body = (await request.json().catch(() => ({}))) as Partial<
+          Record<keyof ChatSettings, unknown>
+        >;
+        const { settings, error } = validateAndMergeChatSettings(currentSettings, body);
+        if (error || !settings) {
+          return jsonResponse(
+            { error: error || 'Pengaturan obrolan & template WhatsApp tidak valid.' },
+            400
+          );
+        }
+        await saveCollection(env, 'chatSettings', settings);
+        await appendAuditLog(
+          env,
+          currentUser.id,
+          currentUser.name,
+          'ADMIN_CHAT_SETTINGS_UPDATE',
+          `Memperbarui pengaturan obrolan & template WA (URL akhir: ${settings.chatFooterUrl})`
+        );
+        return jsonResponse({ chatSettings: settings });
       }
 
       if (method === 'PATCH' && pathname === '/api/admin/donation-settings') {

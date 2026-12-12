@@ -1,7 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { BLOOD_TYPES, TRANSFUSION_RULES, UTD_LIST } from '../constants/nadidonor';
-import type { BloodRequest, BloodType, Donor } from '../types/nadidonor';
+import type {
+  AuthUser,
+  BloodRequest,
+  BloodType,
+  ChatSettings,
+  Donor,
+  SiteSettings,
+} from '../types/nadidonor';
+import type { StartChatPayload } from '../hooks/useDirectChat';
 import { buildDonorQrPayload, calculateEligibility, findCompatibleDonors, formatDateID } from '../utils/medical';
+import { buildRequestInviteWaLink, buildRequestInviteWaMessage } from '../utils/whatsappChat';
 import { QrCodeImage } from './QrCodeImage';
 
 /* =========================================================================
@@ -348,6 +357,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 interface CompatibleDonorsModalProps {
   request: BloodRequest | null;
   donors: Donor[];
+  currentUser: AuthUser | null;
+  chatSettings: ChatSettings;
+  siteSettings: SiteSettings;
+  onStartDirectChat: (payload: StartChatPayload) => void;
   onClose: () => void;
   onQuickPledge: (reqId: string, donor: Donor) => void;
   onCopyText: (text: string, title: string) => void;
@@ -356,6 +369,10 @@ interface CompatibleDonorsModalProps {
 export const CompatibleDonorsModal: React.FC<CompatibleDonorsModalProps> = ({
   request,
   donors,
+  currentUser,
+  chatSettings,
+  siteSettings,
+  onStartDirectChat,
   onClose,
   onQuickPledge,
   onCopyText,
@@ -365,7 +382,7 @@ export const CompatibleDonorsModal: React.FC<CompatibleDonorsModalProps> = ({
   const matches = findCompatibleDonors(request.bloodType, donors);
 
   const copyInvite = (donor: Donor) => {
-    const msg = `Halo ${donor.name}, melalui jaringan NadiDonor kami membutuhkan donor darah golongan *${request.bloodType}* (${request.component}) untuk pasien *${request.patientName}* di ${request.hospital} (${request.ward}). Narahubung: ${request.contactName} (${request.contactPhone}). Apakah Anda bersedia membantu?`;
+    const msg = buildRequestInviteWaMessage(request, donor, chatSettings, siteSettings);
     onCopyText(msg, `Pesan Undangan untuk ${donor.name} Disalin`);
   };
 
@@ -448,20 +465,54 @@ export const CompatibleDonorsModal: React.FC<CompatibleDonorsModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => copyInvite(donor)}
-                    className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[38px]"
-                  >
-                    Salin WA
-                  </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {chatSettings.inAppChatEnabled !== false &&
+                    donor.ownerUserId &&
+                    donor.ownerUserId !== currentUser?.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onStartDirectChat({
+                            donorId: donor.id,
+                            targetUserId: donor.ownerUserId,
+                            requestId: request.id,
+                            contextLabel: `Permintaan ${request.bloodType} · ${request.patientName}`,
+                          });
+                        }}
+                        className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-cta min-h-[38px]"
+                      >
+                        Chat Langsung
+                      </button>
+                    )}
+                  {(() => {
+                    const waUrl = buildRequestInviteWaLink(request, donor, chatSettings, siteSettings);
+                    return waUrl ? (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[38px] inline-flex items-center"
+                        style={{ color: '#059669' }}
+                      >
+                        Chat WA
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => copyInvite(donor)}
+                        className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[38px]"
+                      >
+                        Salin WA
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     disabled={Boolean(eligibility.unavailable)}
                     onClick={() => onQuickPledge(request.id, donor)}
                     className={`px-3 py-2 rounded-xl text-[11px] font-extrabold min-h-[38px] ${
-                      eligibility.unavailable ? 'btn-tactile opacity-50 cursor-not-allowed' : 'btn-cta'
+                      eligibility.unavailable ? 'btn-tactile opacity-50 cursor-not-allowed' : 'btn-tactile'
                     }`}
                   >
                     {eligibility.unavailable ? 'Nonaktif' : 'Tugaskan (+1)'}

@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer as createViteServer } from 'vite';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { isD1Configured } from './server/d1Client.ts';
 import {
   GOOGLE_INTENT_COOKIE_NAME,
@@ -41,6 +43,7 @@ import {
 } from './server/store.ts';
 import {
   BLOOD_TYPES,
+  DEFAULT_CHAT_SETTINGS,
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
   DEFAULT_EVENTS,
@@ -55,6 +58,10 @@ import type {
   BloodStockItem,
   BloodType,
   BookingTicket,
+  ChatConversation,
+  ChatMessage,
+  ChatParticipantSummary,
+  ChatSettings,
   DonationComment,
   DonationSettings,
   Donor,
@@ -68,6 +75,7 @@ import {
   maskPublicDonationComment,
   validateAndMergeDonationSettings,
 } from './src/utils/donation.ts';
+import { validateAndMergeChatSettings } from './src/utils/chatSettings.ts';
 
 dotenv.config();
 
@@ -1269,6 +1277,7 @@ app.get('/api/data', (req, res) => {
     stockData: store.stockData,
     siteSettings: store.siteSettings || DEFAULT_SITE_SETTINGS,
     donationSettings: store.donationSettings || DEFAULT_DONATION_SETTINGS,
+    chatSettings: store.chatSettings || DEFAULT_CHAT_SETTINGS,
   });
 });
 
@@ -1936,7 +1945,8 @@ app.post('/api/requests', requireOriginForMutation, (req, res) => {
   }
 
   const store = loadStore();
-  const newReq = {
+  const currentUser = getAuthenticatedUser(req);
+  const newReq: BloodRequest = {
     id: `REQ-${Math.floor(100 + Math.random() * 899)}`,
     patientName: b.patientName.trim().slice(0, 100),
     patientAge: Math.max(0, Math.min(120, Number(b.patientAge) || 0)),
@@ -1958,11 +1968,13 @@ app.post('/api/requests', requireOriginForMutation, (req, res) => {
     notes: (b.notes || '').trim().slice(0, 240),
     attachmentUrl: cleanAttachment || undefined,
     timeLabel: 'Baru saja',
+    createdAt: new Date().toISOString(),
+    createdByUserId: currentUser?.id,
+    createdByUserName: currentUser?.name,
     pledges: [],
   };
 
   store.requests.unshift(newReq);
-  const currentUser = getAuthenticatedUser(req);
   if (currentUser) {
     appendAuditLog(
       store,
@@ -2631,6 +2643,454 @@ app.patch('/api/admin/site-settings', requireOriginForMutation, requireAdmin, (r
   res.json({ siteSettings: store.siteSettings });
 });
 
+// =========================================================================
+// DIRECT CHAT & ADMIN WHATSAPP MESSAGE TEMPLATE ROUTES + WEBSOCKET HUB
+// =========================================================================
+
+const chatClients = new Map<string, Set<WebSocket>>();
+
+function getOnlineChatUserIds(): string[] {
+  return Array.from(chatClients.keys());
+}
+
+function sendChatEventToUsers(userIds: string[], payload: Record<string, unknown>): void {
+  const serialized = JSON.stringify(payload);
+  for (const uid of userIds) {
+    const sockets = chatClients.get(uid);
+    if (!sockets) continue;
+    for (const sock of sockets) {
+      if (sock.readyState === 1) {
+        try {
+          sock.send(serialized);
+        } catch {
+          // ignore broken socket
+        }
+      }
+    }
+  }
+}
+
+function broadcastChatPresence(): void {
+  const onlineUserIds = getOnlineChatUserIds();
+  const payload = JSON.stringify({ type: 'chat:presence', onlineUserIds });
+  for (const sockets of chatClients.values()) {
+    for (const sock of sockets) {
+      if (sock.readyState === 1) {
+        try {
+          sock.send(payload);
+        } catch {
+          // ignore broken socket
+        }
+      }
+    }
+  }
+}
+
+function parseRawCookieHeader(cookieHeader?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const pair of cookieHeader.split(';')) {
+    const eq = pair.indexOf('=');
+    if (eq < 0) continue;
+    const key = pair.slice(0, eq).trim();
+    const val = pair.slice(eq + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function sanitizeChatText(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .trim();
+}
+
+function buildParticipantSummary(
+  user: ServerUser,
+  donors: Donor[]
+): ChatParticipantSummary {
+  const linkedDonor = donors.find(
+    (d) => d.id === user.linkedDonorId || d.ownerUserId === user.id
+  );
+  return {
+    id: user.id,
+    name: user.name,
+    avatarUrl: user.avatarUrl || linkedDonor?.avatarUrl || '',
+    bloodType: user.bloodType || linkedDonor?.bloodType,
+    city: user.city || linkedDonor?.city,
+    role: user.role,
+    donorId: linkedDonor?.id || user.linkedDonorId,
+  };
+}
+
+function serializeConversationForUser(
+  conv: ChatConversation,
+  viewerUserId: string,
+  users: ServerUser[],
+  donors: Donor[]
+): ChatConversation {
+  const participants: Record<string, ChatParticipantSummary> = {};
+  for (const pid of conv.participantIds) {
+    const u = users.find((x) => x.id === pid);
+    if (u) {
+      participants[pid] = buildParticipantSummary(u, donors);
+    } else if (conv.participants?.[pid]) {
+      participants[pid] = conv.participants[pid];
+    } else {
+      participants[pid] = { id: pid, name: 'Pengguna NadiDonor' };
+    }
+  }
+  const lastRead = conv.lastReadAt?.[viewerUserId] || '';
+  const unreadCount = (conv.messages || []).filter(
+    (m) => m.senderUserId !== viewerUserId && (!lastRead || m.createdAt > lastRead)
+  ).length;
+  return {
+    ...conv,
+    participants,
+    messages: Array.isArray(conv.messages) ? conv.messages : [],
+    lastReadAt: conv.lastReadAt || {},
+    unreadCount,
+  };
+}
+
+app.get('/api/chat/settings', (_req, res) => {
+  const store = loadStore();
+  res.json({ chatSettings: store.chatSettings || DEFAULT_CHAT_SETTINGS });
+});
+
+app.patch('/api/admin/chat-settings', requireOriginForMutation, requireAdmin, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  const body = (req.body || {}) as Partial<Record<keyof ChatSettings, unknown>>;
+  const { settings, error } = validateAndMergeChatSettings(store.chatSettings, body);
+  if (error || !settings) {
+    res.status(400).json({ error: error || 'Pengaturan obrolan & template WhatsApp tidak valid.' });
+    return;
+  }
+
+  store.chatSettings = settings;
+  appendAuditLog(
+    store,
+    currentUser.id,
+    currentUser.name,
+    'ADMIN_CHAT_SETTINGS_UPDATE',
+    `Memperbarui pengaturan obrolan & template WA (URL akhir: ${settings.chatFooterUrl})`
+  );
+  saveStore(store);
+  res.json({ chatSettings: store.chatSettings });
+});
+
+app.get('/api/chat/conversations', requireAuth, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  const list = (store.conversations || [])
+    .filter((c) => Array.isArray(c.participantIds) && c.participantIds.includes(currentUser.id))
+    .map((c) => serializeConversationForUser(c, currentUser.id, store.users, store.donors))
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+
+  res.json({
+    conversations: list,
+    onlineUserIds: getOnlineChatUserIds(),
+    chatSettings: store.chatSettings || DEFAULT_CHAT_SETTINGS,
+  });
+});
+
+app.post('/api/chat/conversations', requireOriginForMutation, requireAuth, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  const chatSettings = store.chatSettings || DEFAULT_CHAT_SETTINGS;
+  if (chatSettings.inAppChatEnabled === false) {
+    res.status(403).json({ error: 'Fitur obrolan langsung sedang dinonaktifkan oleh Administrator.' });
+    return;
+  }
+
+  const b = (req.body || {}) as {
+    targetUserId?: string;
+    donorId?: string;
+    requestId?: string;
+    contextLabel?: string;
+    initialMessage?: string;
+  };
+
+  let resolvedTargetUserId = String(b.targetUserId || '').trim();
+  let resolvedContextLabel = String(b.contextLabel || '').trim().slice(0, 120);
+  const resolvedDonorId = String(b.donorId || '').trim() || undefined;
+  const resolvedRequestId = String(b.requestId || '').trim() || undefined;
+
+  if (!resolvedTargetUserId && resolvedDonorId) {
+    const donor = store.donors.find((d) => d.id === resolvedDonorId);
+    if (!donor) {
+      res.status(404).json({ error: 'Data pendonor tidak ditemukan.' });
+      return;
+    }
+    const owner = store.users.find((u) => u.id === donor.ownerUserId || u.linkedDonorId === donor.id);
+    if (!owner) {
+      res.status(400).json({
+        error:
+          'Pendonor ini didaftarkan hanya dengan nomor HP dan belum memiliki akun terdaftar. Silakan hubungi melalui WhatsApp.',
+      });
+      return;
+    }
+    resolvedTargetUserId = owner.id;
+    if (!resolvedContextLabel) {
+      resolvedContextLabel = `Pendonor ${donor.bloodType} · ${donor.city}`;
+    }
+  }
+
+  if (!resolvedTargetUserId && resolvedRequestId) {
+    const reqItem = store.requests.find((r) => r.id === resolvedRequestId);
+    if (!reqItem) {
+      res.status(404).json({ error: 'Data permintaan darah tidak ditemukan.' });
+      return;
+    }
+    if (!reqItem.createdByUserId) {
+      res.status(400).json({
+        error:
+          'Pencari donor ini belum memiliki akun terdaftar. Silakan hubungi melalui WhatsApp.',
+      });
+      return;
+    }
+    resolvedTargetUserId = reqItem.createdByUserId;
+    if (!resolvedContextLabel) {
+      resolvedContextLabel = `Permintaan ${reqItem.bloodType} · ${reqItem.patientName}`;
+    }
+  }
+
+  if (!resolvedTargetUserId) {
+    res.status(400).json({ error: 'Akun tujuan obrolan tidak valid.' });
+    return;
+  }
+
+  if (resolvedTargetUserId === currentUser.id) {
+    res.status(400).json({ error: 'Anda tidak dapat memulai obrolan dengan akun Anda sendiri.' });
+    return;
+  }
+
+  const targetUser = store.users.find(
+    (u) => u.id === resolvedTargetUserId && u.status !== 'suspended'
+  );
+  if (!targetUser) {
+    res.status(404).json({
+      error: 'Akun tujuan tidak ditemukan atau belum terdaftar aktif. Silakan hubungi melalui WhatsApp.',
+    });
+    return;
+  }
+
+  if (!Array.isArray(store.conversations)) {
+    store.conversations = [];
+  }
+
+  let conv = store.conversations.find(
+    (c) =>
+      Array.isArray(c.participantIds) &&
+      c.participantIds.includes(currentUser.id) &&
+      c.participantIds.includes(targetUser.id)
+  );
+
+  const now = new Date().toISOString();
+  let created = false;
+  if (!conv) {
+    conv = {
+      id: `CHAT-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      participantIds: [currentUser.id, targetUser.id],
+      participants: {
+        [currentUser.id]: buildParticipantSummary(currentUser, store.donors),
+        [targetUser.id]: buildParticipantSummary(targetUser, store.donors),
+      },
+      contextLabel: resolvedContextLabel || undefined,
+      donorId: resolvedDonorId,
+      requestId: resolvedRequestId,
+      messages: [],
+      lastReadAt: {
+        [currentUser.id]: now,
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.conversations.unshift(conv);
+    created = true;
+  } else {
+    if (resolvedContextLabel) conv.contextLabel = resolvedContextLabel;
+    if (resolvedDonorId) conv.donorId = resolvedDonorId;
+    if (resolvedRequestId) conv.requestId = resolvedRequestId;
+    conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
+  }
+
+  const initialText = sanitizeChatText(b.initialMessage);
+  let sentMessage: ChatMessage | undefined;
+  if (initialText) {
+    if (initialText.length > 1000) {
+      res.status(400).json({ error: 'Pesan maksimal 1000 karakter.' });
+      return;
+    }
+    sentMessage = {
+      id: `MSG-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      conversationId: conv.id,
+      senderUserId: currentUser.id,
+      senderName: currentUser.name,
+      senderAvatarUrl: currentUser.avatarUrl || '',
+      text: initialText,
+      createdAt: now,
+    };
+    conv.messages = [...(conv.messages || []), sentMessage].slice(-300);
+    conv.updatedAt = now;
+    conv.lastReadAt[currentUser.id] = now;
+  }
+
+  saveStore(store);
+
+  const serializedForSender = serializeConversationForUser(
+    conv,
+    currentUser.id,
+    store.users,
+    store.donors
+  );
+  const serializedForTarget = serializeConversationForUser(
+    conv,
+    targetUser.id,
+    store.users,
+    store.donors
+  );
+
+  if (sentMessage) {
+    sendChatEventToUsers([currentUser.id], {
+      type: 'chat:message',
+      conversationId: conv.id,
+      message: sentMessage,
+      conversation: serializedForSender,
+    });
+    sendChatEventToUsers([targetUser.id], {
+      type: 'chat:message',
+      conversationId: conv.id,
+      message: sentMessage,
+      conversation: serializedForTarget,
+    });
+  } else if (created) {
+    sendChatEventToUsers([targetUser.id], {
+      type: 'chat:conversation',
+      conversation: serializedForTarget,
+    });
+  }
+
+  res.status(created ? 201 : 200).json({
+    conversation: serializedForSender,
+    created,
+  });
+});
+
+app.post('/api/chat/conversations/:id/messages', requireOriginForMutation, requireAuth, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  const chatSettings = store.chatSettings || DEFAULT_CHAT_SETTINGS;
+  if (chatSettings.inAppChatEnabled === false) {
+    res.status(403).json({ error: 'Fitur obrolan langsung sedang dinonaktifkan oleh Administrator.' });
+    return;
+  }
+
+  const convId = String(req.params['id'] || '');
+  const conv = (store.conversations || []).find((c) => c.id === convId);
+  if (!conv) {
+    res.status(404).json({ error: 'Percakapan tidak ditemukan.' });
+    return;
+  }
+  if (!conv.participantIds.includes(currentUser.id)) {
+    res.status(403).json({ error: 'Anda tidak memiliki akses ke percakapan ini.' });
+    return;
+  }
+
+  const text = sanitizeChatText((req.body as { text?: unknown })?.text);
+  if (!text) {
+    res.status(400).json({ error: 'Pesan tidak boleh kosong.' });
+    return;
+  }
+  if (text.length > 1000) {
+    res.status(400).json({ error: 'Pesan maksimal 1000 karakter.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const msg: ChatMessage = {
+    id: `MSG-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+    conversationId: conv.id,
+    senderUserId: currentUser.id,
+    senderName: currentUser.name,
+    senderAvatarUrl: currentUser.avatarUrl || '',
+    text,
+    createdAt: now,
+  };
+
+  conv.messages = [...(conv.messages || []), msg].slice(-300);
+  conv.updatedAt = now;
+  conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
+  saveStore(store);
+
+  const otherUserId = conv.participantIds.find((pid) => pid !== currentUser.id);
+  const serializedForSender = serializeConversationForUser(
+    conv,
+    currentUser.id,
+    store.users,
+    store.donors
+  );
+  sendChatEventToUsers([currentUser.id], {
+    type: 'chat:message',
+    conversationId: conv.id,
+    message: msg,
+    conversation: serializedForSender,
+  });
+  if (otherUserId) {
+    const serializedForOther = serializeConversationForUser(
+      conv,
+      otherUserId,
+      store.users,
+      store.donors
+    );
+    sendChatEventToUsers([otherUserId], {
+      type: 'chat:message',
+      conversationId: conv.id,
+      message: msg,
+      conversation: serializedForOther,
+    });
+  }
+
+  res.status(201).json({
+    message: msg,
+    conversation: serializedForSender,
+  });
+});
+
+app.patch('/api/chat/conversations/:id/read', requireOriginForMutation, requireAuth, (req, res) => {
+  const currentUser = (req as Request & { currentUser: ServerUser }).currentUser;
+  const store = loadStore();
+  const convId = String(req.params['id'] || '');
+  const conv = (store.conversations || []).find((c) => c.id === convId);
+  if (!conv) {
+    res.status(404).json({ error: 'Percakapan tidak ditemukan.' });
+    return;
+  }
+  if (!conv.participantIds.includes(currentUser.id)) {
+    res.status(403).json({ error: 'Anda tidak memiliki akses ke percakapan ini.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
+  saveStore(store);
+
+  sendChatEventToUsers(conv.participantIds, {
+    type: 'chat:read',
+    conversationId: conv.id,
+    userId: currentUser.id,
+    readAt: now,
+  });
+
+  res.json({ ok: true, readAt: now });
+});
+
 app.get('/api/donations', (_req, res) => {
   const store = loadStore();
   const donationSettings = store.donationSettings || DEFAULT_DONATION_SETTINGS;
@@ -2941,7 +3401,42 @@ async function startServer() {
 
   const port = Number(process.env['PORT'] || 3000);
   if (process.env['NODE_ENV'] !== 'production') {
-    const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
+      appType: 'spa',
+    });
+    // In Vite middleware mode with HMR/WS disabled, @vite/client still exports
+    // updateStyle/removeStyle/createHotContext for CSS & modules, so keep it
+    // intact while skipping the unused HMR WebSocket connection attempt.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR WebSocket disabled in middleware mode */'
+          )
+          .replace(
+            'else throw new SendBeforeConnectError("send was called before connect");',
+            'else return;'
+          )
+          .replace(
+            'else throw new SendBeforeConnectError("invoke was called before connect");',
+            'else return;'
+          );
+        res.status(200).type('application/javascript; charset=utf-8').send(patched);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve('dist');
@@ -2951,7 +3446,105 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  const chatWss = new WebSocketServer({ noServer: true });
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    try {
+      const parsedUrl = new URL(req.url || '/', 'http://localhost');
+      if (parsedUrl.pathname !== '/ws/chat') {
+        socket.destroy();
+        return;
+      }
+
+      if (!isAllowedRequestOrigin(req as unknown as Request)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      const cookies = parseRawCookieHeader(req.headers.cookie);
+      const session = getSession(cookies[SESSION_COOKIE_NAME]);
+      if (!session) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      const store = loadStore();
+      const user = store.users.find((u) => u.id === session.userId && u.status !== 'suspended');
+      if (!user) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      chatWss.handleUpgrade(req, socket, head, (ws) => {
+        let userSockets = chatClients.get(user.id);
+        if (!userSockets) {
+          userSockets = new Set();
+          chatClients.set(user.id, userSockets);
+        }
+        userSockets.add(ws);
+
+        ws.send(
+          JSON.stringify({
+            type: 'chat:connected',
+            userId: user.id,
+            onlineUserIds: getOnlineChatUserIds(),
+          })
+        );
+        broadcastChatPresence();
+
+        ws.on('message', (rawData) => {
+          try {
+            const parsed = JSON.parse(String(rawData)) as {
+              type?: string;
+              conversationId?: string;
+            };
+            if (parsed.type === 'chat:ping') {
+              ws.send(JSON.stringify({ type: 'chat:pong', ts: Date.now() }));
+              return;
+            }
+            if (parsed.type === 'chat:typing' && parsed.conversationId) {
+              const latestStore = loadStore();
+              const conv = (latestStore.conversations || []).find(
+                (c) => c.id === parsed.conversationId && c.participantIds.includes(user.id)
+              );
+              if (conv) {
+                const peerId = conv.participantIds.find((pid) => pid !== user.id);
+                if (peerId) {
+                  sendChatEventToUsers([peerId], {
+                    type: 'chat:typing',
+                    conversationId: conv.id,
+                    userId: user.id,
+                    userName: user.name,
+                  });
+                }
+              }
+            }
+          } catch {
+            // ignore malformed WS frames
+          }
+        });
+
+        ws.on('close', () => {
+          const set = chatClients.get(user.id);
+          if (set) {
+            set.delete(ws);
+            if (set.size === 0) {
+              chatClients.delete(user.id);
+            }
+          }
+          broadcastChatPresence();
+        });
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`NadiDonor full-stack server listening on http://0.0.0.0:${port}`);
   });
 }

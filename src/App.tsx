@@ -4,6 +4,7 @@ import { AdminPanelView, type AdminSubTab } from './components/AdminPanelView';
 import { AuthModal } from './components/AuthModal';
 import { BursaView } from './components/BursaView';
 import { CertificateModal } from './components/CertificateModal';
+import { ChatView } from './components/ChatView';
 import { DaftarView, type BulkDonorItemInput } from './components/DaftarView';
 import { DonasiView } from './components/DonasiView';
 import { EmergencyPosterModal } from './components/EmergencyPosterModal';
@@ -23,6 +24,7 @@ import { ToastStack } from './components/ToastStack';
 import { UserPanelView } from './components/UserPanelView';
 import { UtdView } from './components/UtdView';
 import {
+  DEFAULT_CHAT_SETTINGS,
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
   DEFAULT_EVENTS,
@@ -31,6 +33,7 @@ import {
   STORAGE_KEYS,
   UTD_LIST,
 } from './constants/nadidonor';
+import { useDirectChat, type StartChatPayload } from './hooks/useDirectChat';
 import type {
   AuthConfig,
   AuthUser,
@@ -39,6 +42,7 @@ import type {
   BloodType,
   BookingTicket,
   CardSkin,
+  ChatSettings,
   DonationSettings,
   Donor,
   DonorEvent,
@@ -64,6 +68,7 @@ const TAB_PATHS: Record<TabId, string> = {
   daftar: '/daftar',
   request: '/request',
   acara: '/acara',
+  obrolan: '/obrolan',
   kartu: '/kartu',
   utd: '/utd',
   donasi: '/donasi',
@@ -80,6 +85,9 @@ function getTabFromPath(pathname: string): TabId {
       return 'request';
     case 'acara':
       return 'acara';
+    case 'obrolan':
+    case 'chat':
+      return 'obrolan';
     case 'kartu':
       return 'kartu';
     case 'utd':
@@ -131,6 +139,7 @@ export default function App() {
   const [donationSettings, setDonationSettings] = useState<DonationSettings>(
     DEFAULT_DONATION_SETTINGS
   );
+  const [chatSettings, setChatSettings] = useState<ChatSettings>(DEFAULT_CHAT_SETTINGS);
   const [selectedDonorId, setSelectedDonorId] = useState<string>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SELECTED_DONOR);
     return saved || DEFAULT_DONORS[0].id;
@@ -202,6 +211,7 @@ export default function App() {
         stockData?: BloodStockItem[];
         siteSettings?: SiteSettings;
         donationSettings?: DonationSettings;
+        chatSettings?: ChatSettings;
       };
       if (Array.isArray(data.donors)) {
         setDonors(data.donors);
@@ -227,6 +237,7 @@ export default function App() {
       if (Array.isArray(data.stockData) && data.stockData.length > 0) setStockData(data.stockData);
       if (data.siteSettings) setSiteSettings(data.siteSettings);
       if (data.donationSettings) setDonationSettings(data.donationSettings);
+      if (data.chatSettings) setChatSettings(data.chatSettings);
     } catch {
       // keep cached/fallback state (supports offline Kartu Digital)
     }
@@ -966,6 +977,27 @@ export default function App() {
     }
   };
 
+  const directChat = useDirectChat(currentUser, showToast);
+
+  const handleStartDirectChat = useCallback(
+    async (payload: StartChatPayload) => {
+      if (!currentUser) {
+        showToast(
+          'Masuk untuk Chat Langsung',
+          'Silakan masuk atau daftar akun untuk mengirim pesan langsung di dalam aplikasi.',
+          true
+        );
+        openAuthModal('login');
+        return;
+      }
+      const conv = await directChat.startConversation(payload);
+      if (conv) {
+        switchTab('obrolan');
+      }
+    },
+    [currentUser, directChat, openAuthModal, showToast, switchTab]
+  );
+
   const openRequestCount = useMemo(
     () => requests.filter((r) => r.bagsFulfilled < r.bagsNeeded).length,
     [requests]
@@ -1013,6 +1045,7 @@ export default function App() {
         appTheme={appTheme}
         onSetTheme={setAppTheme}
         openRequestCount={openRequestCount}
+        unreadChatCount={directChat.unreadTotal}
         currentUser={currentUser}
         onOpenAuthModal={openAuthModal}
       />
@@ -1038,6 +1071,10 @@ export default function App() {
             onClearDemoRequests={handleClearDemoRequests}
             isAdmin={currentUser?.role === 'admin'}
             onCopyText={copyText}
+            currentUser={currentUser}
+            chatSettings={chatSettings}
+            siteSettings={siteSettings}
+            onStartDirectChat={(p) => void handleStartDirectChat(p)}
           />
         )}
 
@@ -1062,6 +1099,9 @@ export default function App() {
             onOpenAuthModal={openAuthModal}
             onSwitchTab={switchTab}
             onShowToast={showToast}
+            chatSettings={chatSettings}
+            siteSettings={siteSettings}
+            onStartDirectChat={(p) => void handleStartDirectChat(p)}
           />
         )}
 
@@ -1094,6 +1134,28 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'obrolan' && (
+          <ChatView
+            currentUser={currentUser}
+            donors={donors}
+            conversations={directChat.conversations}
+            activeConversationId={directChat.activeConversationId}
+            onlineUserIds={directChat.onlineUserIds}
+            typingByConv={directChat.typingByConv}
+            loading={directChat.loading}
+            sending={directChat.sending}
+            chatSettings={chatSettings}
+            siteSettings={siteSettings}
+            onSelectConversation={(id) => directChat.setActiveConversationId(id)}
+            onStartConversation={directChat.startConversation}
+            onSendMessage={directChat.sendMessage}
+            onMarkRead={(id) => void directChat.markRead(id)}
+            onSendTyping={directChat.sendTyping}
+            onRefresh={() => void directChat.refreshConversations()}
+            onOpenAuthModal={() => openAuthModal('login')}
+          />
+        )}
+
         {activeTab === 'kartu' && (
           <KartuView
             currentUser={currentUser}
@@ -1109,6 +1171,9 @@ export default function App() {
             onOpenCertificate={(d) => setCertificateDonor(d)}
             onToggleDonorAvailability={handleToggleDonorAvailability}
             onShowToast={showToast}
+            chatSettings={chatSettings}
+            siteSettings={siteSettings}
+            onStartDirectChat={(p) => void handleStartDirectChat(p)}
           />
         )}
 
@@ -1174,6 +1239,8 @@ export default function App() {
             onSiteSettingsUpdated={setSiteSettings}
             donationSettings={donationSettings}
             onDonationSettingsUpdated={setDonationSettings}
+            chatSettings={chatSettings}
+            onChatSettingsUpdated={setChatSettings}
             initialSubTab={adminInitialSubTab}
             onSwitchTab={switchTab}
             onCopyText={copyText}
@@ -1250,6 +1317,10 @@ export default function App() {
       <CompatibleDonorsModal
         request={activeMatchRequest}
         donors={donors}
+        currentUser={currentUser}
+        chatSettings={chatSettings}
+        siteSettings={siteSettings}
+        onStartDirectChat={(p) => void handleStartDirectChat(p)}
         onClose={() => setMatchRequestId(null)}
         onQuickPledge={(reqId, donor) => {
           void applyDonorPledgeToRequest(reqId, donor.name, donor.bloodType, donor.phone);

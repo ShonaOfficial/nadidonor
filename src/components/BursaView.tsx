@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import { BLOOD_TYPES, COMPONENT_NAMES, DEFAULT_REQUESTS } from '../constants/nadidonor';
 import type {
+  AuthUser,
   BloodComponent,
   BloodRequest,
   BloodStockItem,
   BloodType,
+  ChatSettings,
   Donor,
+  SiteSettings,
   TabId,
   UrgencyLevel,
 } from '../types/nadidonor';
+import type { StartChatPayload } from '../hooks/useDirectChat';
 import { calculateEligibility, findCompatibleDonors } from '../utils/medical';
+import { buildSeekerWaLink, ensureMessageEndsWithUrl, resolveChatFooterUrl } from '../utils/whatsappChat';
 
 interface BursaViewProps {
   stockData: BloodStockItem[];
@@ -30,6 +35,10 @@ interface BursaViewProps {
   onClearDemoRequests?: () => Promise<void>;
   isAdmin?: boolean;
   onCopyText: (text: string, title: string) => void;
+  currentUser: AuthUser | null;
+  chatSettings: ChatSettings;
+  siteSettings: SiteSettings;
+  onStartDirectChat: (payload: StartChatPayload) => void;
 }
 
 type SortOption = 'urgency' | 'newest' | 'remaining';
@@ -53,6 +62,10 @@ export const BursaView: React.FC<BursaViewProps> = ({
   onClearDemoRequests,
   isAdmin = false,
   onCopyText,
+  currentUser,
+  chatSettings,
+  siteSettings,
+  onStartDirectChat,
 }) => {
   const [search, setSearch] = useState('');
   const [cityFilter, setCityFilter] = useState('ALL');
@@ -161,7 +174,8 @@ export const BursaView: React.FC<BursaViewProps> = ({
 
   const shareBroadcastWA = (req: BloodRequest) => {
     const remaining = Math.max(0, req.bagsNeeded - req.bagsFulfilled);
-    const msg = `*[BUTUH DONOR DARAH DARURAT - NADIDONOR]*
+    const footerUrl = resolveChatFooterUrl(chatSettings, siteSettings);
+    const rawMsg = `*[BUTUH DONOR DARAH DARURAT - NADIDONOR]*
 Pasien: ${req.patientName} (${req.patientAge} thn)
 Golongan Darah: *${req.bloodType}* (${COMPONENT_NAMES[req.component] || req.component})
 Kebutuhan: *${remaining} Kantong*
@@ -171,7 +185,7 @@ Narahubung Keluarga: ${req.contactName} (${req.contactPhone})
 Catatan: ${req.notes || '-'}
 
 Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
-    onCopyText(msg, 'Format Broadcast WA Disalin');
+    onCopyText(ensureMessageEndsWithUrl(rawMsg, footerUrl), 'Format Broadcast WA Disalin');
   };
 
   const togglePledgeExpand = (reqId: string) => {
@@ -832,15 +846,48 @@ Mohon bantu sebarkan atau hubungi narahubung di atas. Terima kasih.`;
                   </div>
 
                   <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCopyText(req.contactPhone, `Kontak ${req.contactName} Disalin`)
-                      }
-                      className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[40px] truncate whitespace-nowrap"
-                    >
-                      Hubungi Keluarga
-                    </button>
+                    {chatSettings.inAppChatEnabled !== false &&
+                      req.createdByUserId &&
+                      req.createdByUserId !== currentUser?.id && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onStartDirectChat({
+                              requestId: req.id,
+                              targetUserId: req.createdByUserId,
+                              contextLabel: `Permintaan ${req.bloodType} · ${req.patientName}`,
+                            })
+                          }
+                          className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[40px] truncate whitespace-nowrap"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          Chat Pencari
+                        </button>
+                      )}
+                    {(() => {
+                      const seekerWaUrl = buildSeekerWaLink(req, chatSettings, siteSettings);
+                      return seekerWaUrl ? (
+                        <a
+                          href={seekerWaUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[40px] inline-flex items-center justify-center truncate whitespace-nowrap"
+                          style={{ color: '#059669' }}
+                        >
+                          Chat WA Keluarga
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onCopyText(req.contactPhone, `Kontak ${req.contactName} Disalin`)
+                          }
+                          className="px-3 py-2 rounded-xl text-[11px] font-extrabold btn-tactile min-h-[40px] truncate whitespace-nowrap"
+                        >
+                          Hubungi Keluarga
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => shareBroadcastWA(req)}

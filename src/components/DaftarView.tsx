@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BLOOD_TYPES } from '../constants/nadidonor';
-import type { AboGroup, AuthUser, BloodType, Donor, RhFactor, TabId } from '../types/nadidonor';
+import type {
+  AboGroup,
+  AuthUser,
+  BloodType,
+  ChatSettings,
+  Donor,
+  RhFactor,
+  SiteSettings,
+  TabId,
+} from '../types/nadidonor';
+import type { StartChatPayload } from '../hooks/useDirectChat';
 import {
   QUICK_CITIES,
   canonicalPhoneKey,
@@ -9,6 +19,7 @@ import {
   type ParsedDonorRow,
 } from '../utils/donorImport';
 import { calculateAge, calculateEligibility, formatDateID } from '../utils/medical';
+import { buildDonorWaLink } from '../utils/whatsappChat';
 
 export interface SingleDonorRegisterInput {
   donor: Omit<Donor, 'id' | 'registeredAt' | 'donations'>;
@@ -44,6 +55,9 @@ interface DaftarViewProps {
   onOpenAuthModal: (mode?: 'login' | 'register') => void;
   onSwitchTab: (tab: TabId) => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
+  chatSettings: ChatSettings;
+  siteSettings: SiteSettings;
+  onStartDirectChat: (payload: StartChatPayload) => void;
 }
 
 export const DaftarView: React.FC<DaftarViewProps> = ({
@@ -58,6 +72,9 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
   onStartClaimRegister,
   onOpenAuthModal,
   onShowToast,
+  chatSettings,
+  siteSettings,
+  onStartDirectChat,
 }) => {
   const [subTab, setSubTab] = useState<'form' | 'directory'>('form');
   const [entryMode, setEntryMode] = useState<'single' | 'bulk'>('single');
@@ -1472,11 +1489,67 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                     </div>
 
                     <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-control)' }}>
+                      {(() => {
+                        const hasRegisteredAccount = Boolean(d.ownerUserId);
+                        const isSelfDonor = Boolean(currentUser && d.ownerUserId === currentUser.id);
+                        const canDirectChat =
+                          chatSettings.inAppChatEnabled !== false &&
+                          hasRegisteredAccount &&
+                          !isSelfDonor;
+                        const waLink = buildDonorWaLink(d, chatSettings, siteSettings);
+
+                        if (!canDirectChat && !waLink) return null;
+
+                        return (
+                          <div className="flex items-center gap-2">
+                            {canDirectChat && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onStartDirectChat({
+                                    donorId: d.id,
+                                    targetUserId: d.ownerUserId,
+                                    contextLabel: `Pendonor ${d.bloodType} · ${d.city}`,
+                                  })
+                                }
+                                className="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold btn-cta min-h-[38px] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                              >
+                                <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    strokeWidth="2"
+                                    d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+                                  />
+                                </svg>
+                                <span>Chat Langsung</span>
+                              </button>
+                            )}
+                            {waLink && (
+                              <a
+                                href={waLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`${canDirectChat ? 'px-3' : 'flex-1 px-3'} py-2 rounded-xl text-xs font-extrabold btn-tactile min-h-[38px] flex items-center justify-center gap-1.5 whitespace-nowrap`}
+                                style={{ color: '#059669' }}
+                                title={
+                                  hasRegisteredAccount
+                                    ? 'Hubungi pendonor lewat WhatsApp'
+                                    : 'Nomor diinput tanpa akun — hubungi via WhatsApp'
+                                }
+                              >
+                                <span>{canDirectChat ? 'Chat WA' : 'Hubungi via WhatsApp'}</span>
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => onSelectDonorCard(d.id)}
-                          className="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold btn-cta min-h-[40px]"
+                          className="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold btn-tactile min-h-[38px]"
                         >
                           Buka Kartu ID
                         </button>
@@ -1484,7 +1557,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenEditDonor(d)}
-                            className="py-2 px-3 rounded-xl text-xs font-extrabold btn-tactile min-h-[40px]"
+                            className="py-2 px-3 rounded-xl text-xs font-extrabold btn-tactile min-h-[38px]"
                           >
                             Edit
                           </button>
@@ -1493,7 +1566,7 @@ export const DaftarView: React.FC<DaftarViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onDeleteDonor(d.id)}
-                            className="py-2 px-2.5 rounded-xl text-xs font-extrabold btn-tactile min-h-[40px]"
+                            className="py-2 px-2.5 rounded-xl text-xs font-extrabold btn-tactile min-h-[38px]"
                             aria-label={`Hapus pendonor ${d.name}`}
                             title="Hapus pendonor"
                           >

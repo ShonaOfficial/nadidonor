@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_CHAT_SETTINGS,
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_REQUESTS,
   DEFAULT_SITE_SETTINGS,
@@ -11,6 +12,7 @@ import type {
   BloodRequest,
   BloodStockItem,
   BloodType,
+  ChatSettings,
   DonationAccount,
   DonationAccountType,
   DonationComment,
@@ -24,8 +26,9 @@ import type {
 } from '../types/nadidonor';
 import { formatRupiah, sanitizeDigitsOnly } from '../utils/donation';
 import { uploadMediaToServer } from '../utils/mediaUpload';
+import { renderChatTemplate, resolveChatFooterUrl } from '../utils/whatsappChat';
 
-export type AdminSubTab = 'users' | 'moderation' | 'events' | 'donations' | 'seo' | 'integrations';
+export type AdminSubTab = 'users' | 'moderation' | 'events' | 'donations' | 'chat' | 'seo' | 'integrations';
 
 interface AdminPanelViewProps {
   currentUser: AuthUser | null;
@@ -37,6 +40,8 @@ interface AdminPanelViewProps {
   onSiteSettingsUpdated: (settings: SiteSettings) => void;
   donationSettings: DonationSettings;
   onDonationSettingsUpdated: (settings: DonationSettings) => void;
+  chatSettings: ChatSettings;
+  onChatSettingsUpdated: (settings: ChatSettings) => void;
   initialSubTab?: AdminSubTab;
   onSwitchTab: (tab: TabId) => void;
   onCopyText: (text: string, title: string) => void;
@@ -54,6 +59,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   onSiteSettingsUpdated,
   donationSettings,
   onDonationSettingsUpdated,
+  chatSettings,
+  onChatSettingsUpdated,
   initialSubTab,
   onSwitchTab,
   onCopyText,
@@ -128,6 +135,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [checkingInEventId, setCheckingInEventId] = useState<string | null>(null);
   const [expandedEventIds, setExpandedEventIds] = useState<Record<string, boolean>>({});
 
+  // Chat & WhatsApp Message Template Settings State
+  const [chatForm, setChatForm] = useState<ChatSettings>(chatSettings);
+  const [savingChat, setSavingChat] = useState(false);
+
   useEffect(() => {
     if (initialSubTab) {
       setSubTab(initialSubTab);
@@ -141,6 +152,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   useEffect(() => {
     setDonationForm(donationSettings);
   }, [donationSettings]);
+
+  useEffect(() => {
+    setChatForm(chatSettings);
+  }, [chatSettings]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -597,6 +612,42 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   };
 
+  const handleSaveChatSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingChat(true);
+    try {
+      const resp = await fetch('/api/admin/chat-settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(chatForm),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        chatSettings?: ChatSettings;
+        error?: string;
+      };
+      if (!resp.ok || !data.chatSettings) {
+        onShowToast(
+          'Gagal Menyimpan Pengaturan Obrolan',
+          data.error || 'Periksa kembali template pesan WA dan URL akhir.',
+          true
+        );
+        return;
+      }
+      setChatForm(data.chatSettings);
+      onChatSettingsUpdated(data.chatSettings);
+      onShowToast(
+        'Pengaturan Obrolan & WA Disimpan',
+        'Template pesan WhatsApp dan tautan akhir pesan langsung aktif di seluruh halaman.'
+      );
+      void loadOverview();
+    } catch {
+      onShowToast('Kesalahan Jaringan', 'Gagal menyimpan pengaturan obrolan & pesan WA.', true);
+    } finally {
+      setSavingChat(false);
+    }
+  };
+
   const handleDeleteDonationComment = async (commentId: string) => {
     setDeletingCommentId(commentId);
     try {
@@ -805,12 +856,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-3 desk:grid-cols-6 gap-1 mt-5">
+        <div className="surface-inset p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-4 desk:grid-cols-7 gap-1 mt-5">
           {[
             { id: 'users' as const, label: 'Pengguna & Akses' },
             { id: 'moderation' as const, label: 'Stok & Moderasi' },
             { id: 'events' as const, label: `Aksi Donor (${events.length})` },
             { id: 'donations' as const, label: 'Donasi & Komentar' },
+            { id: 'chat' as const, label: 'Obrolan & Pesan WA' },
             { id: 'seo' as const, label: 'SEO, AdSense & Situs' },
             { id: 'integrations' as const, label: 'Integrasi & Audit' },
           ].map((tab) => (
@@ -2390,6 +2442,206 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 >
                   {savingSeo ? 'Menyimpan...' : 'Simpan Pengaturan SEO & AdSense'}
                 </button>
+              </div>
+            </section>
+          </div>
+        </form>
+      )}
+
+      {/* Sub-tab: Direct Chat & WhatsApp Message Template Settings */}
+      {subTab === 'chat' && (
+        <form onSubmit={handleSaveChatSettings} className="space-y-5">
+          <div className="grid grid-cols-1 desk:grid-cols-12 gap-5">
+            <section className="desk:col-span-7 surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="fluid-h2 font-extrabold">Pengaturan Obrolan &amp; Template Pesan WhatsApp</h2>
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    Atur isi pesan otomatis saat menghubungi pendonor atau pencari donor lewat WhatsApp. URL di bawah otomatis disematkan di akhir setiap pesan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChatForm({ ...DEFAULT_CHAT_SETTINGS, chatFooterUrl: siteSettings.canonicalUrl || DEFAULT_CHAT_SETTINGS.chatFooterUrl })}
+                  className="btn-tactile min-h-0 px-3 py-1.5 rounded-xl text-[11px] font-extrabold"
+                >
+                  Reset Bawaan
+                </button>
+              </div>
+
+              <div className="surface-inset rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-extrabold">Aktifkan Obrolan Langsung Antar Akun Terdaftar</p>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    Jika aktif, akun terdaftar menampilkan pilihan Chat Langsung + WA. Nomor yang diinput tanpa akun hanya menampilkan tombol WA.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={chatForm.inAppChatEnabled !== false}
+                    onChange={(e) =>
+                      setChatForm((prev) => ({ ...prev, inAppChatEnabled: e.target.checked }))
+                    }
+                    className="w-4 h-4 accent-rose-600 rounded"
+                  />
+                  <span className="text-xs font-extrabold">
+                    {chatForm.inAppChatEnabled !== false ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  URL Wajib di Akhir Pesan (WA &amp; Obrolan) *
+                </label>
+                <input
+                  type="url"
+                  required
+                  value={chatForm.chatFooterUrl}
+                  onChange={(e) => setChatForm((prev) => ({ ...prev, chatFooterUrl: e.target.value }))}
+                  placeholder="https://nadidonor.my.id"
+                  className="field-control w-full rounded-xl px-3.5 py-2 text-xs font-mono"
+                />
+                <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                  Tautan ini selalu dipastikan tampil di bagian paling akhir pesan WhatsApp meskipun tidak ditulis di dalam template.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  1. Template WA ke Pendonor (Direktori &amp; Kartu Digital)
+                </label>
+                <textarea
+                  rows={4}
+                  maxLength={1000}
+                  value={chatForm.waDonorTemplate}
+                  onChange={(e) => setChatForm((prev) => ({ ...prev, waDonorTemplate: e.target.value }))}
+                  className="field-control w-full rounded-xl px-3.5 py-2.5 text-xs leading-relaxed"
+                />
+                <p className="text-[10px] mt-1 font-mono" style={{ color: 'var(--text-muted)' }}>
+                  Variabel: {'{{donorName}}'}, {'{{bloodType}}'}, {'{{city}}'}, {'{{siteUrl}}'}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  2. Template WA Undangan Pendonor Cocok (dari Permintaan Darah)
+                </label>
+                <textarea
+                  rows={4}
+                  maxLength={1000}
+                  value={chatForm.waRequestInviteTemplate}
+                  onChange={(e) =>
+                    setChatForm((prev) => ({ ...prev, waRequestInviteTemplate: e.target.value }))
+                  }
+                  className="field-control w-full rounded-xl px-3.5 py-2.5 text-xs leading-relaxed"
+                />
+                <p className="text-[10px] mt-1 font-mono" style={{ color: 'var(--text-muted)' }}>
+                  Variabel: {'{{donorName}}'}, {'{{bloodType}}'}, {'{{patientName}}'}, {'{{requestBloodType}}'}, {'{{component}}'}, {'{{hospital}}'}, {'{{ward}}'}, {'{{contactName}}'}, {'{{contactPhone}}'}, {'{{siteUrl}}'}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  3. Template WA ke Pencari Donor (dari Bursa Darah)
+                </label>
+                <textarea
+                  rows={4}
+                  maxLength={1000}
+                  value={chatForm.waSeekerTemplate}
+                  onChange={(e) => setChatForm((prev) => ({ ...prev, waSeekerTemplate: e.target.value }))}
+                  className="field-control w-full rounded-xl px-3.5 py-2.5 text-xs leading-relaxed"
+                />
+                <p className="text-[10px] mt-1 font-mono" style={{ color: 'var(--text-muted)' }}>
+                  Variabel: {'{{contactName}}'}, {'{{patientName}}'}, {'{{requestBloodType}}'}, {'{{component}}'}, {'{{hospital}}'}, {'{{ward}}'}, {'{{siteUrl}}'}
+                </p>
+              </div>
+
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t" style={{ borderColor: 'var(--border-control)' }}>
+                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Terakhir disimpan:{' '}
+                  {chatSettings.updatedAt
+                    ? new Date(chatSettings.updatedAt).toLocaleString('id-ID')
+                    : 'Bawaan'}
+                </span>
+                <button
+                  type="submit"
+                  disabled={savingChat}
+                  className="btn-cta px-5 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-60"
+                >
+                  {savingChat ? 'Menyimpan...' : 'Simpan Pengaturan Obrolan & WA'}
+                </button>
+              </div>
+            </section>
+
+            {/* Live Preview Column */}
+            <section className="desk:col-span-5 surface-card rounded-3xl p-5 sm:p-6 space-y-4">
+              <h3 className="fluid-h2 font-extrabold">Pratinjau Pesan WhatsApp</h3>
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Contoh tampilan pesan otomatis yang akan muncul di WhatsApp pengguna, dengan tautan URL di bagian akhir:
+              </p>
+
+              <div className="space-y-3">
+                <div className="surface-inset rounded-2xl p-3.5 space-y-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                    Pratinjau: Chat WA Pendonor (Direktori)
+                  </span>
+                  <p className="text-xs whitespace-pre-wrap break-words leading-relaxed">
+                    {renderChatTemplate(
+                      chatForm.waDonorTemplate,
+                      {
+                        donorName: 'Budi Santoso',
+                        bloodType: 'O+',
+                        city: 'Kab. Landak',
+                      },
+                      resolveChatFooterUrl(chatForm, siteSettings)
+                    )}
+                  </p>
+                </div>
+
+                <div className="surface-inset rounded-2xl p-3.5 space-y-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                    Pratinjau: Undangan Pendonor Cocok
+                  </span>
+                  <p className="text-xs whitespace-pre-wrap break-words leading-relaxed">
+                    {renderChatTemplate(
+                      chatForm.waRequestInviteTemplate,
+                      {
+                        donorName: 'Budi Santoso',
+                        bloodType: 'O+',
+                        patientName: 'Tn. Yohanes',
+                        requestBloodType: 'O+',
+                        component: 'PRC',
+                        hospital: 'RSUD Landak',
+                        ward: 'IGD / Bed 02',
+                        contactName: 'Ibu Marta',
+                        contactPhone: '081345990121',
+                      },
+                      resolveChatFooterUrl(chatForm, siteSettings)
+                    )}
+                  </p>
+                </div>
+
+                <div className="surface-inset rounded-2xl p-3.5 space-y-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                    Pratinjau: Chat WA ke Pencari Donor
+                  </span>
+                  <p className="text-xs whitespace-pre-wrap break-words leading-relaxed">
+                    {renderChatTemplate(
+                      chatForm.waSeekerTemplate,
+                      {
+                        contactName: 'Ibu Marta',
+                        patientName: 'Tn. Yohanes',
+                        requestBloodType: 'O+',
+                        component: 'PRC',
+                        hospital: 'RSUD Landak',
+                        ward: 'IGD / Bed 02',
+                      },
+                      resolveChatFooterUrl(chatForm, siteSettings)
+                    )}
+                  </p>
+                </div>
               </div>
             </section>
           </div>

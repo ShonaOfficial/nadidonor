@@ -8,6 +8,7 @@ interface HeaderNavProps {
   appTheme: ThemeMode;
   onSetTheme: (theme: ThemeMode) => void;
   openRequestCount: number;
+  unreadChatCount?: number;
   currentUser: AuthUser | null;
   onOpenAuthModal: (mode?: 'login' | 'register') => void;
 }
@@ -17,6 +18,7 @@ const DESKTOP_TABS: { id: TabId; label: string }[] = [
   { id: 'daftar', label: 'Daftar Donor' },
   { id: 'request', label: 'Request Darah' },
   { id: 'acara', label: 'Aksi Donor' },
+  { id: 'obrolan', label: 'Obrolan' },
   { id: 'kartu', label: 'Kartu Digital' },
   { id: 'utd', label: 'UTD & Cek' },
   { id: 'donasi', label: 'Donasi' },
@@ -94,6 +96,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   appTheme,
   onSetTheme,
   openRequestCount,
+  unreadChatCount = 0,
   currentUser,
   onOpenAuthModal,
 }) => {
@@ -195,13 +198,51 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                       {openRequestCount}
                     </span>
                   )}
+                  {tab.id === 'obrolan' && unreadChatCount > 0 && (
+                    <span
+                      className="px-1.5 py-0.5 text-[10px] font-extrabold rounded-full tabular-nums text-white"
+                      style={{ background: 'var(--accent)' }}
+                    >
+                      {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </nav>
 
-          {/* Right Controls: Mobile Acara Shortcut + PWA Install + Theme Dropdown + Admin + User Account */}
+          {/* Right Controls: Mobile Obrolan & Acara Shortcuts + PWA Install + Theme Dropdown + Admin + User Account */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSwitchTab('obrolan')}
+              aria-label="Obrolan Langsung"
+              title="Obrolan Langsung"
+              className="desk:hidden relative btn-tactile min-h-0 h-9 px-2.5 rounded-xl flex items-center gap-1 text-[11px] font-extrabold whitespace-nowrap shrink-0"
+              style={
+                activeTab === 'obrolan'
+                  ? { background: 'var(--accent)', color: '#ffffff', boxShadow: 'var(--shadow-cta)' }
+                  : undefined
+              }
+            >
+              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+                />
+              </svg>
+              {unreadChatCount > 0 && (
+                <span
+                  className="absolute -top-1 -right-1 px-1.5 py-0.2 text-[9px] font-extrabold rounded-full tabular-nums text-white"
+                  style={{ background: 'var(--accent)' }}
+                >
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => onSwitchTab('acara')}

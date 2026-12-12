@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { TRANSFUSION_RULES } from '../constants/nadidonor';
-import type { AuthUser, CardSkin, Donor, ThemeMode } from '../types/nadidonor';
+import type { AuthUser, CardSkin, ChatSettings, Donor, SiteSettings, ThemeMode } from '../types/nadidonor';
+import type { StartChatPayload } from '../hooks/useDirectChat';
 import {
   buildDonorQrPayload,
   calculateAge,
@@ -14,6 +15,7 @@ import {
 import { downloadDonorReminderICS } from '../utils/calendarIcs';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { QrCodeImage } from './QrCodeImage';
+import { buildDonorWaLink } from '../utils/whatsappChat';
 
 interface KartuViewProps {
   currentUser: AuthUser | null;
@@ -34,6 +36,9 @@ interface KartuViewProps {
   onOpenCertificate?: (donor: Donor) => void;
   onToggleDonorAvailability?: (donor: Donor, nextAvailable: boolean) => void;
   onShowToast: (title: string, message: string, isError?: boolean) => void;
+  chatSettings: ChatSettings;
+  siteSettings: SiteSettings;
+  onStartDirectChat: (payload: StartChatPayload) => void;
 }
 
 const SKIN_OPTIONS: { id: CardSkin; label: string }[] = [
@@ -57,6 +62,9 @@ export const KartuView: React.FC<KartuViewProps> = ({
   onOpenCertificate,
   onToggleDonorAvailability,
   onShowToast,
+  chatSettings,
+  siteSettings,
+  onStartDirectChat,
 }) => {
   const isOnline = useOnlineStatus();
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
@@ -469,6 +477,45 @@ export const KartuView: React.FC<KartuViewProps> = ({
               Verifikasi QR
             </button>
           </div>
+
+          {!isOwner && (() => {
+            const canDirect =
+              chatSettings.inAppChatEnabled !== false &&
+              Boolean(donor.ownerUserId) &&
+              donor.ownerUserId !== currentUser?.id;
+            const waLink = buildDonorWaLink(donor, chatSettings, siteSettings);
+            if (!canDirect && !waLink) return null;
+            return (
+              <div className="mt-3 flex flex-wrap items-center gap-2 print:hidden">
+                {canDirect && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStartDirectChat({
+                        donorId: donor.id,
+                        targetUserId: donor.ownerUserId,
+                        contextLabel: `Pendonor ${donor.bloodType} · ${donor.city}`,
+                      })
+                    }
+                    className="flex-1 px-4 py-2.5 rounded-xl text-xs font-extrabold btn-cta flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <span>Chat Langsung Pendonor</span>
+                  </button>
+                )}
+                {waLink && (
+                  <a
+                    href={waLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 px-4 py-2.5 rounded-xl text-xs font-extrabold btn-tactile flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    style={{ color: '#059669' }}
+                  >
+                    <span>{canDirect ? 'Chat via WhatsApp' : 'Hubungi via WhatsApp'}</span>
+                  </a>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Donor Clinical Profile, Milestone & Donation History (5 cols on desktop) */}

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DEFAULT_CHAT_SETTINGS,
   DEFAULT_DONATION_SETTINGS,
   DEFAULT_DONORS,
   DEFAULT_EVENTS,
@@ -13,6 +14,8 @@ import type {
   BloodStockItem,
   BloodType,
   BookingTicket,
+  ChatConversation,
+  ChatSettings,
   DonationComment,
   DonationSettings,
   Donor,
@@ -115,6 +118,8 @@ export interface NadiDonorStore {
   siteSettings: SiteSettings;
   donationSettings: DonationSettings;
   donationComments: DonationComment[];
+  chatSettings: ChatSettings;
+  conversations: ChatConversation[];
   userDonorPrefs: Record<string, UserDonorPreference>;
   auditLogs: AuditLogEntry[];
 }
@@ -135,6 +140,8 @@ function createInitialStore(): NadiDonorStore {
     siteSettings: structuredClone(DEFAULT_SITE_SETTINGS),
     donationSettings: structuredClone(DEFAULT_DONATION_SETTINGS),
     donationComments: [],
+    chatSettings: structuredClone(DEFAULT_CHAT_SETTINGS),
+    conversations: [],
     userDonorPrefs: {},
     auditLogs: [],
   };
@@ -240,6 +247,11 @@ export function loadStore(): NadiDonorStore {
               }
             : initial.donationSettings,
         donationComments: Array.isArray(parsed.donationComments) ? parsed.donationComments : [],
+        chatSettings:
+          parsed.chatSettings && typeof parsed.chatSettings === 'object'
+            ? { ...initial.chatSettings, ...parsed.chatSettings }
+            : initial.chatSettings,
+        conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
         userDonorPrefs,
         auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       };
@@ -269,6 +281,8 @@ async function persistFullStoreToD1(store: NadiDonorStore): Promise<void> {
     ['siteSettings', store.siteSettings],
     ['donationSettings', store.donationSettings],
     ['donationComments', store.donationComments],
+    ['chatSettings', store.chatSettings],
+    ['conversations', store.conversations],
     ['userDonorPrefs', store.userDonorPrefs],
     ['adminPasscodeHash', store.adminPasscodeHash],
   ];
@@ -380,6 +394,8 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
         ['siteSettings', local.siteSettings],
         ['donationSettings', local.donationSettings],
         ['donationComments', local.donationComments],
+        ['chatSettings', local.chatSettings],
+        ['conversations', local.conversations],
         ['userDonorPrefs', local.userDonorPrefs],
         ['adminPasscodeHash', local.adminPasscodeHash],
       ];
@@ -419,6 +435,10 @@ export async function hydrateStoreFromD1(): Promise<{ d1Active: boolean }> {
           };
         } else if (row.collection_key === 'donationComments' && Array.isArray(parsed)) {
           local.donationComments = parsed;
+        } else if (row.collection_key === 'chatSettings' && parsed && typeof parsed === 'object') {
+          local.chatSettings = { ...DEFAULT_CHAT_SETTINGS, ...parsed };
+        } else if (row.collection_key === 'conversations' && Array.isArray(parsed)) {
+          local.conversations = parsed;
         } else if (row.collection_key === 'userDonorPrefs' && parsed && typeof parsed === 'object') {
           local.userDonorPrefs = parsed as Record<string, UserDonorPreference>;
         } else if (row.collection_key === 'adminPasscodeHash') {

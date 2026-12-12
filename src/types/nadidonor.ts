@@ -1,6 +1,6 @@
 export type ThemeMode = 'glass' | 'neon' | 'neumorph';
 export type CardSkin = 'sync' | 'crimson' | 'obsidian' | 'platinum';
-export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'acara' | 'donasi' | 'akun' | 'admin';
+export type TabId = 'bursa' | 'daftar' | 'request' | 'kartu' | 'utd' | 'acara' | 'obrolan' | 'donasi' | 'akun' | 'admin';
 
 export type AuthProvider = 'google' | 'email';
 export type UserRole = 'user' | 'admin';
@@ -126,6 +126,8 @@ export interface BloodRequest {
   attachmentUrl?: string;
   timeLabel: string;
   createdAt?: string;
+  createdByUserId?: string;
+  createdByUserName?: string;
   pledges?: DonorPledge[];
 }
 
@@ -269,3 +271,47 @@ export interface DonorEvent {
   createdAt: string;
   updatedAt?: string;
 }
+
+export interface ChatSettings {
+  inAppChatEnabled: boolean;
+  waDonorTemplate: string;
+  waRequestInviteTemplate: string;
+  waSeekerTemplate: string;
+  chatFooterUrl: string;
+  updatedAt?: string;
+}
+
+export interface ChatParticipantSummary {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+  bloodType?: BloodType;
+  city?: string;
+  role?: UserRole;
+  donorId?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderUserId: string;
+  senderName: string;
+  senderAvatarUrl?: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface ChatConversation {
+  id: string;
+  participantIds: [string, string];
+  participants: Record<string, ChatParticipantSummary>;
+  contextLabel?: string;
+  requestId?: string;
+  donorId?: string;
+  messages: ChatMessage[];
+  lastReadAt: Record<string, string>;
+  unreadCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+

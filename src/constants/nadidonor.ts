@@ -3,6 +3,7 @@ import type {
   BloodRequest,
   BloodStockItem,
   BloodType,
+  ChatSettings,
   DonationSettings,
   Donor,
   DonorEvent,
@@ -435,4 +436,16 @@ export const DEFAULT_EVENTS: DonorEvent[] = [
     ],
   },
 ];
+
+export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
+  inAppChatEnabled: true,
+  waDonorTemplate:
+    'Halo {{donorName}} (Gol. Darah {{bloodType}}, {{city}}), perkenalkan saya pencari donor darah melalui NadiDonor. Apakah Anda berkenan dan sedang dalam kondisi sehat untuk membantu donor darah sukarela? Terima kasih banyak atas kepedulian Anda.',
+  waRequestInviteTemplate:
+    'Halo {{donorName}} (Gol. Darah {{bloodType}}), mohon bantuannya. Pasien {{patientName}} membutuhkan darah {{requestBloodType}} ({{component}}) di {{hospital}} ({{ward}}). Jika Anda berkenan membantu donor sukarela, mohon kabari kami. Kontak keluarga: {{contactName}} ({{contactPhone}}). Terima kasih banyak.',
+  waSeekerTemplate:
+    'Halo {{contactName}}, saya melihat permintaan donor darah {{requestBloodType}} ({{component}}) untuk pasien {{patientName}} di {{hospital}} melalui NadiDonor. Saya ingin menanyakan informasi lebih lanjut dan kesediaan untuk membantu donor sukarela.',
+  chatFooterUrl: 'https://nadidonor.my.id',
+};
+
 
