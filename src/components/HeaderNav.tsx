@@ -6,6 +6,7 @@ import { PWAInstallMenuItem } from './PWAControls';
 interface HeaderNavProps {
   activeTab: TabId;
   onSwitchTab: (tab: TabId) => void;
+  onToggleChat?: () => void;
   appTheme: ThemeMode;
   onSetTheme: (theme: ThemeMode) => void;
   openRequestCount: number;
@@ -201,6 +202,7 @@ const ThemeIcon: React.FC<{ theme: ThemeMode; className?: string }> = ({
 export const HeaderNav: React.FC<HeaderNavProps> = ({
   activeTab,
   onSwitchTab,
+  onToggleChat,
   appTheme,
   onSetTheme,
   openRequestCount,
@@ -214,6 +216,10 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   const { isInstallable, isInstalled, isIOS } = usePWAInstall();
   const hasAdminShortcut = !isAuthLoading && currentUser?.role === 'admin';
   const hasPwaInstallOption = !isInstalled && (isInstallable || isIOS);
+
+  useEffect(() => {
+    setOpenMenu(null);
+  }, [activeTab]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -290,26 +296,31 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             </div>
           </button>
 
-          {/* Right Controls: Direct Chat (Always Visible) + Menu Dropdown + Theme Dropdown + Account Dropdown */}
+          {/* Right Controls: Direct Chat (Toggle Open/Close) + Menu Dropdown + Theme Dropdown + Account Dropdown */}
           <div ref={controlsRef} className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Direct Obrolan / Chat Button (Always Visible on Mobile & Desktop) */}
+            {/* Direct Obrolan / Chat Button (Always Visible; Tap again to Close) */}
             <button
               type="button"
-              onClick={() => navigateFromMenu('obrolan')}
-              aria-label="Obrolan Langsung"
-              title="Obrolan Langsung"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setOpenMenu(null);
+                if (onToggleChat) {
+                  onToggleChat();
+                } else {
+                  onSwitchTab(activeTab === 'obrolan' ? 'bursa' : 'obrolan');
+                }
+              }}
+              aria-pressed={activeTab === 'obrolan'}
+              aria-label={activeTab === 'obrolan' ? 'Tutup Obrolan Langsung' : 'Buka Obrolan Langsung'}
+              title={activeTab === 'obrolan' ? 'Ketuk lagi untuk menutup Obrolan' : 'Obrolan Langsung'}
               className={`${activeTab === 'obrolan' ? 'header-btn-accent' : 'header-btn'} relative w-9 md:w-auto px-0 md:px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs font-extrabold whitespace-nowrap shrink-0`}
             >
-              <span style={activeTab === 'obrolan' ? undefined : { color: 'var(--accent)' }}>
-                <TabIcon tab="obrolan" className="w-4 h-4 shrink-0" />
-              </span>
+              <TabIcon tab="obrolan" className="w-4 h-4 shrink-0" />
               <span className="hidden md:inline">Obrolan</span>
-              {unreadChatCount > 0 && (
+              {activeTab !== 'obrolan' && unreadChatCount > 0 && (
                 <span
                   className="absolute -top-1 -right-1 md:static px-1.5 py-0.2 text-[9px] font-extrabold rounded-full tabular-nums text-white"
-                  style={{
-                    background: activeTab === 'obrolan' ? 'rgba(255,255,255,0.28)' : 'var(--accent)',
-                  }}
+                  style={{ background: 'var(--accent)' }}
                 >
                   {unreadChatCount > 99 ? '99+' : unreadChatCount}
                 </span>
@@ -320,7 +331,10 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             <div className="relative">
               <button
                 type="button"
-                onClick={() => toggleMenu('nav')}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  toggleMenu('nav');
+                }}
                 data-open={openMenu === 'nav' ? 'true' : 'false'}
                 aria-haspopup="menu"
                 aria-expanded={openMenu === 'nav'}
@@ -328,10 +342,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 title="Menu Navigasi"
                 className="header-btn relative px-2.5 sm:px-3 rounded-xl flex items-center gap-1.5 text-xs font-extrabold whitespace-nowrap shrink-0"
               >
-                <span style={{ color: 'var(--accent)' }}>
-                  <TabIcon tab={activeTabMeta.id} className="w-4 h-4" />
+                <TabIcon
+                  tab={activeTab === 'obrolan' ? 'bursa' : activeTabMeta.id}
+                  className="w-4 h-4 shrink-0"
+                />
+                <span className="hidden sm:inline">
+                  {activeTab === 'obrolan' ? 'Menu' : activeTabMeta.label}
                 </span>
-                <span className="hidden sm:inline">{activeTabMeta.label}</span>
                 <span className="sm:hidden">Menu</span>
               </button>
 
@@ -472,7 +489,10 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             <div className="relative">
               <button
                 type="button"
-                onClick={() => toggleMenu('theme')}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  toggleMenu('theme');
+                }}
                 data-open={openMenu === 'theme' ? 'true' : 'false'}
                 aria-haspopup="menu"
                 aria-expanded={openMenu === 'theme'}
@@ -480,9 +500,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 title={`Gaya Tampilan: ${activeThemeMeta.title}`}
                 className="header-btn w-9 md:w-auto px-0 md:px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-extrabold whitespace-nowrap shrink-0"
               >
-                <span style={{ color: 'var(--accent)' }}>
-                  <ThemeIcon theme={appTheme} className="w-4 h-4" />
-                </span>
+                <ThemeIcon theme={appTheme} className="w-4 h-4 shrink-0" />
                 <span className="hidden md:inline">{activeThemeMeta.label}</span>
               </button>
 
@@ -589,7 +607,10 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 {currentUser ? (
                   <button
                     type="button"
-                    onClick={() => toggleMenu('account')}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      toggleMenu('account');
+                    }}
                     data-open={openMenu === 'account' ? 'true' : 'false'}
                     aria-haspopup="menu"
                     aria-expanded={openMenu === 'account'}
@@ -623,7 +644,10 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => toggleMenu('account')}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      toggleMenu('account');
+                    }}
                     data-open={openMenu === 'account' ? 'true' : 'false'}
                     aria-haspopup="menu"
                     aria-expanded={openMenu === 'account'}

@@ -52,6 +52,7 @@ interface ChatViewProps {
   onMarkRead: (conversationId: string) => void;
   onSendTyping: (conversationId: string) => void;
   onRefresh: () => void;
+  onClose?: () => void;
   onOpenAuthModal: () => void;
   onShowToast?: (title: string, message: string, isError?: boolean) => void;
 }
@@ -141,6 +142,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onMarkRead,
   onSendTyping,
   onRefresh,
+  onClose,
   onOpenAuthModal,
   onShowToast,
 }) => {
@@ -570,6 +572,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
             >
               Masuk / Daftar untuk Mulai Obrolan
             </button>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold btn-tactile"
+              >
+                Tutup
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -578,11 +589,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   if (chatSettings.inAppChatEnabled === false) {
     return (
-      <section className="surface-card rounded-3xl p-6 sm:p-8 text-center max-w-2xl mx-auto">
-        <h2 className="text-lg font-extrabold">Obrolan Langsung Sedang Dinonaktifkan</h2>
-        <p className="text-xs sm:text-sm mt-2" style={{ color: 'var(--text-secondary)' }}>
-          Administrator sementara menonaktifkan obrolan dalam aplikasi. Anda tetap dapat menghubungi pendonor maupun pencari donor melalui WhatsApp.
-        </p>
+      <section className="surface-card rounded-3xl p-6 sm:p-8 text-center max-w-2xl mx-auto space-y-4">
+        <div>
+          <h2 className="text-lg font-extrabold">Obrolan Langsung Sedang Dinonaktifkan</h2>
+          <p className="text-xs sm:text-sm mt-2" style={{ color: 'var(--text-secondary)' }}>
+            Administrator sementara menonaktifkan obrolan dalam aplikasi. Anda tetap dapat menghubungi pendonor maupun pencari donor melalui WhatsApp.
+          </p>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl text-xs font-extrabold btn-tactile"
+          >
+            Tutup Obrolan
+          </button>
+        )}
       </section>
     );
   }
@@ -617,13 +639,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
             Pesan &amp; foto ber-watermark otomatis antar akun terdaftar. Jadwal hapus otomatis menghapus pesan dan foto permanen dari database.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="px-3.5 py-2 rounded-xl text-xs font-extrabold btn-tactile self-start sm:self-auto"
-        >
-          {loading ? 'Menyegarkan...' : 'Segarkan Obrolan'}
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="px-3.5 py-2 rounded-xl text-xs font-extrabold btn-tactile whitespace-nowrap"
+          >
+            {loading ? 'Menyegarkan...' : 'Segarkan'}
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup Obrolan"
+              title="Tutup Obrolan"
+              className="px-3 py-2 rounded-xl text-xs font-extrabold btn-tactile flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+              <span>Tutup</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[560px]">

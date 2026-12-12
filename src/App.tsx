@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AcaraView } from './components/AcaraView';
 import { AdminPanelView, type AdminSubTab } from './components/AdminPanelView';
 import { AuthModal } from './components/AuthModal';
@@ -355,6 +355,14 @@ export default function App() {
     [showToast]
   );
 
+  const lastNonChatTabRef = useRef<TabId>(activeTab === 'obrolan' ? 'bursa' : activeTab);
+
+  useEffect(() => {
+    if (activeTab !== 'obrolan') {
+      lastNonChatTabRef.current = activeTab;
+    }
+  }, [activeTab]);
+
   const switchTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
     if (typeof window !== 'undefined') {
@@ -365,6 +373,22 @@ export default function App() {
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const handleCloseChat = useCallback(() => {
+    const returnTab =
+      lastNonChatTabRef.current && lastNonChatTabRef.current !== 'obrolan'
+        ? lastNonChatTabRef.current
+        : 'bursa';
+    switchTab(returnTab);
+  }, [switchTab]);
+
+  const handleToggleChat = useCallback(() => {
+    if (activeTab === 'obrolan') {
+      handleCloseChat();
+    } else {
+      switchTab('obrolan');
+    }
+  }, [activeTab, handleCloseChat, switchTab]);
 
   const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
     setClaimAuthDonor(null);
@@ -1081,6 +1105,7 @@ export default function App() {
       <HeaderNav
         activeTab={activeTab}
         onSwitchTab={switchTab}
+        onToggleChat={handleToggleChat}
         appTheme={appTheme}
         onSetTheme={setAppTheme}
         openRequestCount={openRequestCount}
@@ -1200,6 +1225,7 @@ export default function App() {
             onMarkRead={(id) => void directChat.markRead(id)}
             onSendTyping={directChat.sendTyping}
             onRefresh={() => void directChat.refreshConversations()}
+            onClose={handleCloseChat}
             onOpenAuthModal={() => openAuthModal('login')}
             onShowToast={showToast}
           />
