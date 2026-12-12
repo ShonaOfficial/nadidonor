@@ -134,7 +134,11 @@ export const SeoHeadManager: React.FC<SeoHeadManagerProps> = ({ settings }) => {
 
     // Google AdSense: always set google-adsense-account meta tag whenever a valid Publisher ID is configured
     const pubId = extractAdsensePublisherId(settings.adsensePublisherId);
-    const existingAdsense = document.getElementById('nadidonor-adsense-src');
+    const existingAdsense =
+      document.getElementById('nadidonor-adsense-src') ||
+      document.head.querySelector<HTMLScriptElement>(
+        'script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]'
+      );
     if (pubId) {
       upsertMetaByName('google-adsense-account', pubId);
     } else {

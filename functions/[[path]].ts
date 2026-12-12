@@ -1091,11 +1091,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const pathname = url.pathname;
   const method = request.method.toUpperCase();
 
-  // Serve dynamic /ads.txt directly from saved SiteSettings
-  if (method === 'GET' && pathname === '/ads.txt') {
+  // Serve dynamic /ads.txt directly from saved SiteSettings (supports both GET & HEAD for crawlers)
+  if ((method === 'GET' || method === 'HEAD') && pathname === '/ads.txt') {
     const saved = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
     const body = resolveAdsTxtContent({ ...DEFAULT_SITE_SETTINGS, ...saved });
-    return new Response(body, {
+    return new Response(method === 'HEAD' ? null : body, {
       status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
@@ -1104,15 +1104,27 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     });
   }
 
-  // Pass through all non-API & non-OAuth-callback static assets to Cloudflare Pages
-  // while injecting AdSense meta tag into HTML documents so crawlers see it immediately
+  // Pass through all non-API & non-OAuth-callback requests to Cloudflare static assets
+  // while injecting AdSense meta tag & script into HTML documents so crawlers see them immediately
   const isApi = pathname.startsWith('/api/');
   const isGoogleCallback =
     pathname === '/auth/callback/google' || pathname === '/auth/callback/google/';
   if (!isApi && !isGoogleCallback) {
-    const assetRes = await env.ASSETS.fetch(request);
+    const isLikelyStaticAsset = /\.[a-z0-9]{1,8}$/i.test(pathname) && !/\.html?$/i.test(pathname);
+    let assetRequest = request;
+    if ((method === 'GET' || method === 'HEAD') && !isLikelyStaticAsset) {
+      // Strip conditional headers so ASSETS always returns 200 HTML ready for dynamic meta/AdSense injection
+      const cleanHeaders = new Headers(request.headers);
+      cleanHeaders.delete('if-none-match');
+      cleanHeaders.delete('if-modified-since');
+      assetRequest = new Request(request.url, {
+        method: 'GET',
+        headers: cleanHeaders,
+      });
+    }
+    const assetRes = await env.ASSETS.fetch(assetRequest);
     const contentType = assetRes.headers.get('content-type') || '';
-    if (method === 'GET' && contentType.includes('text/html')) {
+    if ((method === 'GET' || method === 'HEAD') && contentType.includes('text/html')) {
       try {
         const saved = await getCollection<SiteSettings>(env, 'siteSettings', DEFAULT_SITE_SETTINGS);
         const merged = { ...DEFAULT_SITE_SETTINGS, ...saved };
@@ -1120,7 +1132,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         const patchedHtml = injectAdsenseIntoHtml(rawHtml, merged);
         const headers = new Headers(assetRes.headers);
         headers.delete('content-length');
-        return new Response(patchedHtml, {
+        headers.delete('content-encoding');
+        headers.delete('etag');
+        headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+        return new Response(method === 'HEAD' ? null : patchedHtml, {
           status: assetRes.status,
           statusText: assetRes.statusText,
           headers,

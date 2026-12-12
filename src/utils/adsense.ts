@@ -123,28 +123,64 @@ export function resolveAdsTxtContent(
   return '# ads.txt belum dikonfigurasi. Isi Publisher ID atau meta tag Google AdSense di Admin Panel NadiDonor.\n';
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 /**
- * Safely inject `<meta name="google-adsense-account" ...>` (and AdSense script when enabled)
- * into raw HTML `<head>` for crawlers that don't run client-side JS.
+ * Safely inject `<meta name="google-adsense-account" ...>`, official AdSense Auto Ads script
+ * (when enabled), and search-engine verification meta tags into raw HTML `<head>`
+ * for crawlers that don't run client-side JS.
  */
 export function injectAdsenseIntoHtml(
   html: string,
-  settings?: Partial<Pick<SiteSettings, 'adsensePublisherId' | 'adsenseEnabled'>> | null
+  settings?: Partial<
+    Pick<
+      SiteSettings,
+      | 'adsensePublisherId'
+      | 'adsenseEnabled'
+      | 'googleSiteVerification'
+      | 'bingSiteVerification'
+      | 'yandexVerification'
+    >
+  > | null
 ): string {
-  const pubId = extractAdsensePublisherId(settings?.adsensePublisherId);
-  if (!pubId) return html;
+  if (!settings) return html;
 
   const tags: string[] = [];
-  if (!/name=["']google-adsense-account["']/i.test(html)) {
-    tags.push(`    <meta name="google-adsense-account" content="${pubId}" />`);
+
+  const googleVerify = String(settings.googleSiteVerification || '').trim();
+  if (googleVerify && !/name=["']google-site-verification["']/i.test(html)) {
+    tags.push(`    <meta name="google-site-verification" content="${escapeHtmlAttr(googleVerify)}" />`);
   }
-  if (
-    settings?.adsenseEnabled &&
-    !/pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle\.js/i.test(html)
-  ) {
-    tags.push(
-      `    <script id="nadidonor-adsense-src" async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${pubId}" crossorigin="anonymous"></script>`
-    );
+
+  const bingVerify = String(settings.bingSiteVerification || '').trim();
+  if (bingVerify && !/name=["']msvalidate\.01["']/i.test(html)) {
+    tags.push(`    <meta name="msvalidate.01" content="${escapeHtmlAttr(bingVerify)}" />`);
+  }
+
+  const yandexVerify = String(settings.yandexVerification || '').trim();
+  if (yandexVerify && !/name=["']yandex-verification["']/i.test(html)) {
+    tags.push(`    <meta name="yandex-verification" content="${escapeHtmlAttr(yandexVerify)}" />`);
+  }
+
+  const pubId = extractAdsensePublisherId(settings.adsensePublisherId);
+  if (pubId) {
+    if (!/name=["']google-adsense-account["']/i.test(html)) {
+      tags.push(`    <meta name="google-adsense-account" content="${pubId}" />`);
+    }
+    if (
+      settings.adsenseEnabled &&
+      !/pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle\.js/i.test(html)
+    ) {
+      tags.push(
+        `    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${pubId}" crossorigin="anonymous"></script>`
+      );
+    }
   }
 
   if (tags.length === 0) return html;

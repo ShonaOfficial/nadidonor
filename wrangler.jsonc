@@ -7,6 +7,17 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/auth/*"]
+    "run_worker_first": [
+      "/*",
+      "!/assets/*",
+      "!/src/assets/*",
+      "!/favicon.svg",
+      "!/apple-touch-icon.png",
+      "!/pwa-*.png",
+      "!/manifest.webmanifest",
+      "!/sw.js",
+      "!/workbox-*.js",
+      "!/registerSW.js"
+    ]
   }
 }
