@@ -2926,13 +2926,45 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </p>
               </div>
 
-              <div className="surface-inset rounded-2xl p-3.5 space-y-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                <p className="font-extrabold text-xs" style={{ color: 'var(--text-primary)' }}>
-                  Cara Aktifkan di Dashboard Cloudflare (Gratis):
-                </p>
+              <div className="surface-inset rounded-2xl p-3.5 space-y-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-extrabold text-xs" style={{ color: 'var(--text-primary)' }}>
+                    Cara Aktifkan di Dashboard Cloudflare (Gratis):
+                  </p>
+                  <div className="flex items-center gap-2.5">
+                    <a
+                      href="https://dash.cloudflare.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-extrabold underline"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      Buka Cloudflare ↗
+                    </a>
+                    <a
+                      href="https://developers.cloudflare.com/email-routing/email-workers/enable-email-workers/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-bold underline"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Panduan Resmi ↗
+                    </a>
+                  </div>
+                </div>
                 <ol className="list-decimal list-inside space-y-1 leading-relaxed">
                   <li>
-                    Buka domain Anda di Cloudflare → menu <strong>Email</strong> → <strong>Email Routing</strong> → klik <strong>Enable Email Routing</strong> (MX otomatis terpasang).
+                    Buka domain Anda di{' '}
+                    <a
+                      href="https://dash.cloudflare.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold underline"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      Dashboard Cloudflare
+                    </a>{' '}
+                    → menu <strong>Email</strong> → <strong>Email Routing</strong> → klik <strong>Enable Email Routing</strong> (MX otomatis terpasang).
                   </li>
                   <li>
                     Buka tab <strong>Routing rules</strong> → <strong>Custom addresses</strong> → klik <strong>Create address</strong>.
