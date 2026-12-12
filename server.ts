@@ -82,12 +82,6 @@ import {
 import { validateAndMergeChatSettings } from './src/utils/chatSettings.ts';
 import {
   computeMessageExpiresAt,
-  getChatAutoDeleteLabel,
-  parseChatAutoDeleteHours,
-  pruneExpiredChatConversations,
-} from './src/utils/chatRetention.ts';
-import {
-  computeMessageExpiresAt,
   parseChatAutoDeleteHours,
   pruneExpiredChatConversations,
 } from './src/utils/chatRetention.ts';
@@ -2839,27 +2833,34 @@ function collectReferencedChatMediaIds(conversations: ChatConversation[]): Set<s
 async function enforceChatRetentionAndCleanup(
   store: NadiDonorStore,
   options: { pruneOrphans?: boolean } = {}
-): Promise<void> {
+): Promise<{ prunedMessagesCount: number; deletedMediaCount: number }> {
   const defaultHours =
     parseChatAutoDeleteHours(store.chatSettings?.defaultAutoDeleteHours) ??
     DEFAULT_CHAT_SETTINGS.defaultAutoDeleteHours ??
     168;
   const pruned = pruneExpiredChatConversations(store.conversations || [], defaultHours);
+  let deletedMediaCount = 0;
   if (pruned.changed) {
     store.conversations = pruned.conversations;
     saveStore(store);
     if (pruned.expiredMediaIds.length > 0) {
-      await deleteMediaAssetsByIds(pruned.expiredMediaIds).catch((err) => {
+      deletedMediaCount += await deleteMediaAssetsByIds(pruned.expiredMediaIds).catch((err) => {
         console.error('Failed to delete expired chat media:', err);
+        return 0;
       });
     }
   }
   if (options.pruneOrphans || pruned.changed) {
     const referenced = collectReferencedChatMediaIds(store.conversations || []);
-    await pruneOrphanChatPhotos(referenced).catch((err) => {
+    deletedMediaCount += await pruneOrphanChatPhotos(referenced).catch((err) => {
       console.error('Failed to prune orphan chat photos:', err);
+      return 0;
     });
   }
+  return {
+    prunedMessagesCount: pruned.prunedMessagesCount,
+    deletedMediaCount,
+  };
 }
 
 app.get('/api/chat/settings', (_req, res) => {
@@ -3262,7 +3263,7 @@ app.patch('/api/chat/conversations/:id/retention', requireOriginForMutation, req
   }));
 
   saveStore(store);
-  await enforceChatRetentionAndCleanup(store, { pruneOrphans: true });
+  const cleanup = await enforceChatRetentionAndCleanup(store, { pruneOrphans: true });
 
   const survivingConv = (store.conversations || []).find((c) => c.id === convId) || conv;
   const serializedForSender = serializeConversationForUser(
@@ -3292,6 +3293,8 @@ app.patch('/api/chat/conversations/:id/retention', requireOriginForMutation, req
   res.json({
     conversation: serializedForSender,
     autoDeleteHours: parsedHours,
+    prunedMessagesCount: cleanup.prunedMessagesCount,
+    deletedMediaCount: cleanup.deletedMediaCount,
   });
 });
 

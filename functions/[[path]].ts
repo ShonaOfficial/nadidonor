@@ -15,6 +15,7 @@ import type {
   BloodStockItem,
   BloodType,
   BookingTicket,
+  ChatAutoDeleteHours,
   ChatConversation,
   ChatMessage,
   ChatParticipantSummary,
@@ -34,6 +35,12 @@ import {
   validateAndMergeDonationSettings,
 } from '../src/utils/donation';
 import { validateAndMergeChatSettings } from '../src/utils/chatSettings';
+import {
+  computeMessageExpiresAt,
+  getChatAutoDeleteLabel,
+  parseChatAutoDeleteHours,
+  pruneExpiredChatConversations,
+} from '../src/utils/chatRetention';
 import {
   extractAdsensePublisherId,
   injectAdsenseIntoHtml,
@@ -77,7 +84,7 @@ interface PagesContext {
 type AuthProvider = 'google' | 'email';
 type UserRole = 'user' | 'admin';
 type UserStatus = 'active' | 'suspended';
-type MediaPurpose = 'avatar' | 'request_doc' | 'general';
+type MediaPurpose = 'avatar' | 'request_doc' | 'chat_photo' | 'general';
 
 interface WorkerUser {
   id: string;
@@ -1945,7 +1952,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       }
 
       const purpose: MediaPurpose =
-        body.purpose === 'request_doc' || body.purpose === 'general' ? body.purpose : 'avatar';
+        body.purpose === 'request_doc' ||
+        body.purpose === 'chat_photo' ||
+        body.purpose === 'general'
+          ? body.purpose
+          : 'avatar';
       const safeFilename =
         typeof body.filename === 'string' && body.filename.trim()
           ? body.filename.trim().replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)
@@ -2289,15 +2300,104 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         };
       };
 
-      if (method === 'GET' && pathname === '/api/chat/conversations') {
-        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
-        const allUsers = await listUsers(env);
-        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+      const deleteMediaRowsByIds = async (ids: string[]): Promise<number> => {
+        const validIds = Array.from(
+          new Set(ids.filter((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(id)))
+        );
+        if (validIds.length === 0) return 0;
+        if (hasD1Config(env)) {
+          await ensureD1Schema(env);
+          let deleted = 0;
+          for (const id of validIds) {
+            await queryD1(env, 'DELETE FROM media_assets WHERE id = ?', [id]);
+            deleted += 1;
+          }
+          return deleted;
+        }
+        let deleted = 0;
+        for (const id of validIds) {
+          if (memMedia.delete(id)) deleted += 1;
+        }
+        return deleted;
+      };
+
+      const enforceChatRetention = async (
+        pruneOrphans = false
+      ): Promise<{
+        conversations: ChatConversation[];
+        chatSettings: ChatSettings;
+        prunedMessagesCount: number;
+        deletedMediaCount: number;
+      }> => {
         const savedChatSettings = await getCollection<ChatSettings>(
           env,
           'chatSettings',
           DEFAULT_CHAT_SETTINGS
         );
+        const chatSettings: ChatSettings = { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings };
+        const defaultHours: ChatAutoDeleteHours =
+          parseChatAutoDeleteHours(chatSettings.defaultAutoDeleteHours) ?? 168;
+        const rawConversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
+        const result = pruneExpiredChatConversations(rawConversations, defaultHours);
+
+        if (result.changed) {
+          await saveCollection(env, 'conversations', result.conversations);
+        }
+
+        let deletedMediaCount = 0;
+        if (result.expiredMediaIds.length > 0) {
+          deletedMediaCount += await deleteMediaRowsByIds(result.expiredMediaIds);
+        }
+
+        if (pruneOrphans) {
+          const referencedIds = new Set<string>();
+          for (const c of result.conversations) {
+            for (const m of c.messages || []) {
+              if (m.imageMediaId) referencedIds.add(m.imageMediaId);
+              else if (typeof m.imageUrl === 'string' && m.imageUrl.startsWith('/api/media/')) {
+                const derived = m.imageUrl.slice('/api/media/'.length).trim();
+                if (derived) referencedIds.add(derived);
+              }
+            }
+          }
+          const cutoffIso = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+          if (hasD1Config(env)) {
+            await ensureD1Schema(env);
+            const rows = await queryD1<{ id: string }>(
+              env,
+              `SELECT id FROM media_assets WHERE purpose = 'chat_photo' AND created_at < ? LIMIT 200`,
+              [cutoffIso]
+            );
+            const orphanIds = rows.map((r) => r.id).filter((id) => !referencedIds.has(id));
+            if (orphanIds.length > 0) {
+              deletedMediaCount += await deleteMediaRowsByIds(orphanIds);
+            }
+          } else {
+            for (const [id, asset] of memMedia.entries()) {
+              if (
+                asset.purpose === 'chat_photo' &&
+                !referencedIds.has(id) &&
+                asset.created_at < cutoffIso
+              ) {
+                memMedia.delete(id);
+                deletedMediaCount += 1;
+              }
+            }
+          }
+        }
+
+        return {
+          conversations: result.conversations,
+          chatSettings,
+          prunedMessagesCount: result.prunedMessagesCount,
+          deletedMediaCount,
+        };
+      };
+
+      if (method === 'GET' && pathname === '/api/chat/conversations') {
+        const { conversations, chatSettings } = await enforceChatRetention(false);
+        const allUsers = await listUsers(env);
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
         const list = conversations
           .filter((c) => Array.isArray(c.participantIds) && c.participantIds.includes(currentUser.id))
           .map((c) => serializeConv(c, currentUser.id, allUsers, donors))
@@ -2305,17 +2405,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return jsonResponse({
           conversations: list,
           onlineUserIds: [],
-          chatSettings: { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings },
+          chatSettings,
         });
       }
 
       if (method === 'POST' && pathname === '/api/chat/conversations') {
-        const savedChatSettings = await getCollection<ChatSettings>(
-          env,
-          'chatSettings',
-          DEFAULT_CHAT_SETTINGS
-        );
-        const chatSettings = { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings };
+        const { conversations, chatSettings } = await enforceChatRetention(false);
         if (chatSettings.inAppChatEnabled === false) {
           return jsonResponse(
             { error: 'Fitur obrolan langsung sedang dinonaktifkan oleh Administrator.' },
@@ -2406,13 +2501,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           );
         }
 
-        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
         let conv = conversations.find(
           (c) =>
             Array.isArray(c.participantIds) &&
             c.participantIds.includes(currentUser.id) &&
             c.participantIds.includes(targetUser.id)
         );
+        const defaultAutoDeleteHours: ChatAutoDeleteHours =
+          parseChatAutoDeleteHours(chatSettings.defaultAutoDeleteHours) ?? 168;
         const now = new Date().toISOString();
         let created = false;
         if (!conv) {
@@ -2426,6 +2522,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             contextLabel: resolvedContextLabel || undefined,
             donorId: resolvedDonorId,
             requestId: resolvedRequestId,
+            autoDeleteHours: defaultAutoDeleteHours,
             messages: [],
             lastReadAt: { [currentUser.id]: now },
             createdAt: now,
@@ -2437,6 +2534,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           if (resolvedContextLabel) conv.contextLabel = resolvedContextLabel;
           if (resolvedDonorId) conv.donorId = resolvedDonorId;
           if (resolvedRequestId) conv.requestId = resolvedRequestId;
+          if (conv.autoDeleteHours === undefined) conv.autoDeleteHours = defaultAutoDeleteHours;
           conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
         }
 
@@ -2452,6 +2550,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             senderName: currentUser.name,
             senderAvatarUrl: currentUser.avatarUrl || '',
             text: initialText,
+            expiresAt: computeMessageExpiresAt(now, conv.autoDeleteHours),
             createdAt: now,
           };
           conv.messages = [...(conv.messages || []), msg].slice(-300);
@@ -2470,12 +2569,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       }
 
       if (method === 'POST' && pathname.endsWith('/messages')) {
-        const savedChatSettings = await getCollection<ChatSettings>(
-          env,
-          'chatSettings',
-          DEFAULT_CHAT_SETTINGS
-        );
-        const chatSettings = { ...DEFAULT_CHAT_SETTINGS, ...savedChatSettings };
+        const { conversations, chatSettings } = await enforceChatRetention(false);
         if (chatSettings.inAppChatEnabled === false) {
           return jsonResponse(
             { error: 'Fitur obrolan langsung sedang dinonaktifkan oleh Administrator.' },
@@ -2486,7 +2580,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         const convId = decodeURIComponent(
           pathname.slice('/api/chat/conversations/'.length, -'/messages'.length)
         );
-        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
         const conv = conversations.find((c) => c.id === convId);
         if (!conv) {
           return jsonResponse({ error: 'Percakapan tidak ditemukan.' }, 404);
@@ -2495,13 +2588,59 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           return jsonResponse({ error: 'Anda tidak memiliki akses ke percakapan ini.' }, 403);
         }
 
-        const body = (await request.json().catch(() => ({}))) as { text?: unknown };
+        const body = (await request.json().catch(() => ({}))) as {
+          text?: unknown;
+          imageMediaId?: unknown;
+          imageSource?: unknown;
+        };
         const text = sanitizeChatText(body.text);
-        if (!text) {
-          return jsonResponse({ error: 'Pesan tidak boleh kosong.' }, 400);
+        const rawImageMediaId = typeof body.imageMediaId === 'string' ? body.imageMediaId.trim() : '';
+        const imageSource: 'camera' | 'gallery' | undefined =
+          body.imageSource === 'camera' || body.imageSource === 'gallery'
+            ? body.imageSource
+            : undefined;
+
+        if (!text && !rawImageMediaId) {
+          return jsonResponse({ error: 'Tulis pesan atau lampirkan foto terlebih dahulu.' }, 400);
         }
         if (text.length > 1000) {
           return jsonResponse({ error: 'Pesan maksimal 1000 karakter.' }, 400);
+        }
+
+        let verifiedImageUrl: string | undefined;
+        let verifiedImageMediaId: string | undefined;
+        if (rawImageMediaId) {
+          if (!/^[a-zA-Z0-9_-]{8,64}$/.test(rawImageMediaId)) {
+            return jsonResponse({ error: 'ID media foto tidak valid.' }, 400);
+          }
+          let asset: MediaAssetRow | undefined;
+          if (hasD1Config(env)) {
+            await ensureD1Schema(env);
+            const rows = await queryD1<MediaAssetRow>(
+              env,
+              'SELECT * FROM media_assets WHERE id = ? LIMIT 1',
+              [rawImageMediaId]
+            );
+            asset = rows[0];
+          } else {
+            asset = memMedia.get(rawImageMediaId);
+          }
+          if (!asset || asset.purpose !== 'chat_photo' || asset.owner_user_id !== currentUser.id) {
+            return jsonResponse(
+              { error: 'Foto tidak ditemukan atau tidak valid. Silakan unggah ulang foto Anda.' },
+              400
+            );
+          }
+          verifiedImageMediaId = asset.id;
+          verifiedImageUrl = `/api/media/${asset.id}`;
+        }
+
+        const effectiveHours: ChatAutoDeleteHours =
+          parseChatAutoDeleteHours(conv.autoDeleteHours) ??
+          parseChatAutoDeleteHours(chatSettings.defaultAutoDeleteHours) ??
+          168;
+        if (conv.autoDeleteHours === undefined) {
+          conv.autoDeleteHours = effectiveHours;
         }
 
         const now = new Date().toISOString();
@@ -2512,9 +2651,27 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           senderName: currentUser.name,
           senderAvatarUrl: currentUser.avatarUrl || '',
           text,
+          ...(verifiedImageUrl
+            ? {
+                imageUrl: verifiedImageUrl,
+                imageMediaId: verifiedImageMediaId,
+                imageSource: imageSource || 'gallery',
+              }
+            : {}),
+          expiresAt: computeMessageExpiresAt(now, effectiveHours),
           createdAt: now,
         };
-        conv.messages = [...(conv.messages || []), msg].slice(-300);
+        const combined = [...(conv.messages || []), msg];
+        if (combined.length > 300) {
+          const overflow = combined.slice(0, combined.length - 300);
+          const overflowMediaIds = overflow
+            .map((m) => m.imageMediaId)
+            .filter((id): id is string => Boolean(id));
+          if (overflowMediaIds.length > 0) {
+            await deleteMediaRowsByIds(overflowMediaIds);
+          }
+        }
+        conv.messages = combined.slice(-300);
         conv.updatedAt = now;
         conv.lastReadAt = { ...(conv.lastReadAt || {}), [currentUser.id]: now };
         await saveCollection(env, 'conversations', conversations);
@@ -2530,11 +2687,58 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         );
       }
 
+      if (method === 'PATCH' && pathname.endsWith('/retention')) {
+        const convId = decodeURIComponent(
+          pathname.slice('/api/chat/conversations/'.length, -'/retention'.length)
+        );
+        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
+        const conv = conversations.find((c) => c.id === convId);
+        if (!conv) {
+          return jsonResponse({ error: 'Percakapan tidak ditemukan.' }, 404);
+        }
+        if (!conv.participantIds.includes(currentUser.id)) {
+          return jsonResponse({ error: 'Anda tidak memiliki akses ke percakapan ini.' }, 403);
+        }
+
+        const body = (await request.json().catch(() => ({}))) as { autoDeleteHours?: unknown };
+        const parsedHours = parseChatAutoDeleteHours(body.autoDeleteHours);
+        if (parsedHours === null) {
+          return jsonResponse(
+            {
+              error:
+                'Pilihan hapus otomatis harus 24 Jam, 3 Hari, 7 Hari, 14 Hari, 30 Hari, atau Nonaktif.',
+            },
+            400
+          );
+        }
+
+        const now = new Date().toISOString();
+        conv.autoDeleteHours = parsedHours;
+        conv.autoDeleteUpdatedBy = currentUser.name;
+        conv.autoDeleteUpdatedAt = now;
+        conv.messages = (conv.messages || []).map((m) => ({
+          ...m,
+          expiresAt: computeMessageExpiresAt(m.createdAt, parsedHours),
+        }));
+        await saveCollection(env, 'conversations', conversations);
+
+        const cleanup = await enforceChatRetention(true);
+        const refreshedConv = cleanup.conversations.find((c) => c.id === convId) || conv;
+        const allUsers = await listUsers(env);
+        const donors = await getCollection<Donor[]>(env, 'donors', DEFAULT_DONORS);
+
+        return jsonResponse({
+          conversation: serializeConv(refreshedConv, currentUser.id, allUsers, donors),
+          prunedMessagesCount: cleanup.prunedMessagesCount,
+          deletedMediaCount: cleanup.deletedMediaCount,
+        });
+      }
+
       if (method === 'PATCH' && pathname.endsWith('/read')) {
+        const { conversations } = await enforceChatRetention(false);
         const convId = decodeURIComponent(
           pathname.slice('/api/chat/conversations/'.length, -'/read'.length)
         );
-        const conversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
         const conv = conversations.find((c) => c.id === convId);
         if (!conv) {
           return jsonResponse({ error: 'Percakapan tidak ditemukan.' }, 404);
@@ -4107,12 +4311,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           );
         }
         await saveCollection(env, 'chatSettings', settings);
+        await runScheduledChatCleanup(env);
         await appendAuditLog(
           env,
           currentUser.id,
           currentUser.name,
           'ADMIN_CHAT_SETTINGS_UPDATE',
-          `Memperbarui pengaturan obrolan & template WA (URL akhir: ${settings.chatFooterUrl})`
+          `Memperbarui pengaturan obrolan & WA (URL akhir: ${settings.chatFooterUrl}, hapus otomatis default: ${getChatAutoDeleteLabel(settings.defaultAutoDeleteHours)})`
         );
         return jsonResponse({ chatSettings: settings });
       }
@@ -4427,4 +4632,86 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       500
     );
   }
+}
+
+export async function runScheduledChatCleanup(env: PagesEnv): Promise<{
+  prunedMessagesCount: number;
+  prunedConversationsCount: number;
+  deletedMediaCount: number;
+}> {
+  const savedChatSettings = await getCollection<ChatSettings>(
+    env,
+    'chatSettings',
+    DEFAULT_CHAT_SETTINGS
+  );
+  const defaultHours: ChatAutoDeleteHours =
+    parseChatAutoDeleteHours(savedChatSettings.defaultAutoDeleteHours) ?? 168;
+  const rawConversations = await getCollection<ChatConversation[]>(env, 'conversations', []);
+  const result = pruneExpiredChatConversations(rawConversations, defaultHours);
+
+  if (result.changed) {
+    await saveCollection(env, 'conversations', result.conversations);
+  }
+
+  let deletedMediaCount = 0;
+  const deleteIds = async (ids: string[]) => {
+    const validIds = Array.from(
+      new Set(ids.filter((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(id)))
+    );
+    if (validIds.length === 0) return;
+    if (hasD1Config(env)) {
+      await ensureD1Schema(env);
+      for (const id of validIds) {
+        await queryD1(env, 'DELETE FROM media_assets WHERE id = ?', [id]);
+        deletedMediaCount += 1;
+      }
+    } else {
+      for (const id of validIds) {
+        if (memMedia.delete(id)) deletedMediaCount += 1;
+      }
+    }
+  };
+
+  if (result.expiredMediaIds.length > 0) {
+    await deleteIds(result.expiredMediaIds);
+  }
+
+  const referencedIds = new Set<string>();
+  for (const c of result.conversations) {
+    for (const m of c.messages || []) {
+      if (m.imageMediaId) referencedIds.add(m.imageMediaId);
+      else if (typeof m.imageUrl === 'string' && m.imageUrl.startsWith('/api/media/')) {
+        const derived = m.imageUrl.slice('/api/media/'.length).trim();
+        if (derived) referencedIds.add(derived);
+      }
+    }
+  }
+  const cutoffIso = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  if (hasD1Config(env)) {
+    await ensureD1Schema(env);
+    const rows = await queryD1<{ id: string }>(
+      env,
+      `SELECT id FROM media_assets WHERE purpose = 'chat_photo' AND created_at < ? LIMIT 200`,
+      [cutoffIso]
+    );
+    const orphanIds = rows.map((r) => r.id).filter((id) => !referencedIds.has(id));
+    if (orphanIds.length > 0) await deleteIds(orphanIds);
+  } else {
+    for (const [id, asset] of memMedia.entries()) {
+      if (
+        asset.purpose === 'chat_photo' &&
+        !referencedIds.has(id) &&
+        asset.created_at < cutoffIso
+      ) {
+        memMedia.delete(id);
+        deletedMediaCount += 1;
+      }
+    }
+  }
+
+  return {
+    prunedMessagesCount: result.prunedMessagesCount,
+    prunedConversationsCount: result.prunedConversationsCount,
+    deletedMediaCount,
+  };
 }

@@ -19,5 +19,8 @@
       "!/workbox-*.js",
       "!/registerSW.js"
     ]
+  },
+  "triggers": {
+    "crons": ["0 * * * *"]
   }
 }
